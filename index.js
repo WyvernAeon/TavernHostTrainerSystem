@@ -702,13 +702,19 @@ const BLACK_QUEEN_P2 = defineProfile({
           接口设置: {
             type: 'object',
             properties: {
-              模式: { type: 'string', enum: ['follow_main', 'shared_custom', 'separate'], prefault: 'follow_main', writers: ['user'] },
+              模式: { type: 'string', enum: ['follow_main', 'shared_custom', 'separate', 'per_task'], prefault: 'follow_main', writers: ['user'] },
               变量API: {
                 type: 'object',
                 properties: {
+                  source: { type: 'string', enum: ['follow_main', 'custom'], prefault: 'follow_main', writers: ['user'] },
+                  provider: { type: 'string', enum: ['openai', 'vertex_sa', 'st_profile'], prefault: 'openai', writers: ['user'] },
                   url: str('', ['user'], 300),
                   key: str('', ['user'], 200),
                   model: str('', ['user'], 120),
+                  vertexRegion: str('global', ['user'], 64),
+                  vertexServiceAccountJson: str('', ['user'], 12000),
+                  stProfileId: str('', ['user'], 120),
+                  maxTokens: numField(8192, { writers: ['user'], integer: true, min: 256, max: 32768 }),
                   presetMode: { type: 'string', enum: ['follow_main', 'custom'], prefault: 'follow_main', writers: ['user'] },
                   presetName: str('', ['user'], 120),
                 },
@@ -716,9 +722,15 @@ const BLACK_QUEEN_P2 = defineProfile({
               生成API: {
                 type: 'object',
                 properties: {
+                  source: { type: 'string', enum: ['follow_main', 'same_as_var', 'custom'], prefault: 'follow_main', writers: ['user'] },
+                  provider: { type: 'string', enum: ['openai', 'vertex_sa', 'st_profile'], prefault: 'openai', writers: ['user'] },
                   url: str('', ['user'], 300),
                   key: str('', ['user'], 200),
                   model: str('', ['user'], 120),
+                  vertexRegion: str('global', ['user'], 64),
+                  vertexServiceAccountJson: str('', ['user'], 12000),
+                  stProfileId: str('', ['user'], 120),
+                  maxTokens: numField(8192, { writers: ['user'], integer: true, min: 256, max: 32768 }),
                   presetMode: { type: 'string', enum: ['follow_main', 'custom'], prefault: 'follow_main', writers: ['user'] },
                   presetName: str('', ['user'], 120),
                 },
@@ -1148,7 +1160,7 @@ return { HQ_CUP_SIZES, HQ_FETISH_THRESHOLDS, hqShiftCup, computeBodyMetrics, com
 })();
 
 // ---- lib/hq-sandbox-engine.js ----
-const { COMBAT_POSTURES, HYPNOSIS_TIERS, ANCHOR_STATES, STORY_STAGES, FANTASY_MODES, WORLD_EROTIC_TIERS, TERMINAL_MODES, DLC_THEME_CATALOG, NARRATIVE_PERSONS, NARRATIVE_LENGTH_PRESETS, ECONOMY_ANCHORS, WIZARD_PRESETS, normalizeFantasyMode, normalizeTerminalMode, describeWorldEroticLevel, rollD20, rollCombatClash, rollEscapeCheck, rollDailySelfControl, buildNarrativeDirective, buildStoryEngineDirective, buildWorldParamsDirective, buildFetishSliceDirective, buildActionChoiceRegexPreset, composeWizardProfileText, buildClueTriggerText, buildShopQueryCommand } = (() => {
+const { COMBAT_POSTURES, HYPNOSIS_TIERS, ANCHOR_STATES, STORY_STAGES, FANTASY_MODES, WORLD_EROTIC_TIERS, TERMINAL_MODES, DLC_THEME_CATALOG, WORLDBOOK_EXPANSIONS, NARRATIVE_PERSONS, NARRATIVE_LENGTH_PRESETS, ECONOMY_ANCHORS, WIZARD_PRESETS, normalizeFantasyMode, normalizeTerminalMode, describeWorldEroticLevel, rollD20, rollCombatClash, rollEscapeCheck, rollDailySelfControl, buildNarrativeDirective, buildStoryEngineDirective, buildWorldParamsDirective, buildFetishSliceDirective, buildActionChoiceRegexPreset, composeWizardProfileText, buildClueTriggerText, buildShopQueryCommand } = (() => {
 // Sandbox Worldbook Refactor Engine (Chapter 5, Sections 8-14)
 // Pure deterministic-capable helpers for:
 //   - Section 8: Combat HUD & local 1d20 checker (combat, escape, daily self-control C10)
@@ -1212,16 +1224,12 @@ const DLC_THEME_CATALOG = Object.freeze({
     stage: 'P0 预留',
     简介: '兽妻线预留观察分支，默认暂停按需触发。',
   }),
-  dark_curse: Object.freeze({
-    id: 'dark_curse',
-    名称: '暗黑诅咒线',
-    图标: 'curse',
-    分组: 'DLC 主题',
-    主进度标签: '诅咒侵蚀度',
-    stage: 'D0 潜伏',
-    简介: '可选暗黑道具化与诅咒魔物扩展分包。',
-  }),
 });
+
+const WORLDBOOK_EXPANSIONS = Object.freeze([
+  Object.freeze({ id: 'dlc-dark-curse', prefix: '[DLC-暗黑诅咒]', name: '暗黑诅咒道具玩法包', desc: '纯玩法道具拓展包，在酒馆【世界书】面板随时勾选开关，无需占用系统主题线。' }),
+  Object.freeze({ id: 'fantasy-pack', prefix: '[幻想包]', name: '幻想/异界扩展设定包', desc: '在酒馆【世界书】面板按需勾选启用，开局预设选择幻想模式时配合生效。' }),
+]);
 
 function normalizeFantasyMode(val) {
   if (val === true) return '里世界';
@@ -1792,7 +1800,7 @@ function buildShopQueryCommand(count = 3, filterHint = '') {
   ].join('\n');
 }
 
-return { COMBAT_POSTURES, HYPNOSIS_TIERS, ANCHOR_STATES, STORY_STAGES, FANTASY_MODES, WORLD_EROTIC_TIERS, TERMINAL_MODES, DLC_THEME_CATALOG, NARRATIVE_PERSONS, NARRATIVE_LENGTH_PRESETS, ECONOMY_ANCHORS, WIZARD_PRESETS, normalizeFantasyMode, normalizeTerminalMode, describeWorldEroticLevel, rollD20, rollCombatClash, rollEscapeCheck, rollDailySelfControl, buildNarrativeDirective, buildStoryEngineDirective, buildWorldParamsDirective, buildFetishSliceDirective, buildActionChoiceRegexPreset, composeWizardProfileText, buildClueTriggerText, buildShopQueryCommand };
+return { COMBAT_POSTURES, HYPNOSIS_TIERS, ANCHOR_STATES, STORY_STAGES, FANTASY_MODES, WORLD_EROTIC_TIERS, TERMINAL_MODES, DLC_THEME_CATALOG, WORLDBOOK_EXPANSIONS, NARRATIVE_PERSONS, NARRATIVE_LENGTH_PRESETS, ECONOMY_ANCHORS, WIZARD_PRESETS, normalizeFantasyMode, normalizeTerminalMode, describeWorldEroticLevel, rollD20, rollCombatClash, rollEscapeCheck, rollDailySelfControl, buildNarrativeDirective, buildStoryEngineDirective, buildWorldParamsDirective, buildFetishSliceDirective, buildActionChoiceRegexPreset, composeWizardProfileText, buildClueTriggerText, buildShopQueryCommand };
 })();
 
 // ---- lib/hq-action-choices.js ----
@@ -3485,12 +3493,62 @@ return { DECK_KEY_PREFIX, DECK_START_MARKER, DECK_END_MARKER, DEFAULT_DECK_BUDGE
 })();
 
 // ---- lib/hq-llm-router.js ----
-const { normalizeOpenAIChatUrl, resolveApiRoute, callRoutedLLM, testApiRoute } = (() => {
-// P4: Multi-mode API & Preset Router for Variable (C1/Sync) vs Generation (Shop/Long-desc).
-// Supports: follow_main (SillyTavern host), shared_custom (single OpenAI-compatible endpoint),
-// and separate (distinct variable API & generation API).
+const { listHostConnectionProfiles, normalizeOpenAIChatUrl, parseVertexServiceAccount, signVertexJwt, buildVertexEndpoint, resolveApiRoute, callRoutedLLM, testApiRoute } = (() => {
+// P4+: Multi-mode API & Preset Router for Variable (C1/Sync) vs Generation (Shop/Long-desc).
+// Supports independent per-task main/sub routing + OpenAI-compatible, Google Vertex AI Service Account (RS256), and ST Connection Profile.
 
 const rtStr = (v) => (v == null ? '' : String(v).trim());
+const VERTEX_TOKEN_CACHE = new Map();
+
+function clampTokens(val, fallback = 8192) {
+  const n = Math.round(Number(val));
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.min(32768, Math.max(256, n));
+}
+
+function toBase64Url(bytesOrStr) {
+  const bytes = typeof bytesOrStr === 'string'
+    ? new TextEncoder().encode(bytesOrStr)
+    : (bytesOrStr instanceof Uint8Array ? bytesOrStr : new Uint8Array(bytesOrStr));
+  let b64 = '';
+  if (typeof Buffer !== 'undefined') {
+    b64 = Buffer.from(bytes).toString('base64');
+  } else {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    b64 = btoa(bin);
+  }
+  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function pemToArrayBuffer(pem) {
+  const clean = String(pem || '')
+    .replace(/\\n/g, '\n')
+    .replace(/-----BEGIN [^-]+-----/g, '')
+    .replace(/-----END [^-]+-----/g, '')
+    .replace(/\s+/g, '');
+  if (!clean) throw new Error('Service Account 私钥 private_key 内容为空');
+  if (typeof Buffer !== 'undefined') {
+    const buf = Buffer.from(clean, 'base64');
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  }
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+}
+
+function listHostConnectionProfiles(host) {
+  const ctx = host?.context?.() || {};
+  const list = ctx?.extensionSettings?.connectionManager?.profiles;
+  if (!Array.isArray(list)) return [];
+  return list.filter(Boolean).map((p) => ({
+    id: rtStr(p.id || p.name),
+    name: rtStr(p.name || p.id),
+    api: rtStr(p.api || p['api-type'] || ''),
+    model: rtStr(p.model || ''),
+  })).filter((p) => p.id);
+}
 
 function normalizeOpenAIChatUrl(rawUrl) {
   const s = rtStr(rawUrl).replace(/\/+$/, '');
@@ -3499,37 +3557,184 @@ function normalizeOpenAIChatUrl(rawUrl) {
   return `${s}/chat/completions`;
 }
 
+function parseVertexServiceAccount(rawJson) {
+  let obj;
+  try {
+    obj = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+  } catch (err) {
+    throw new Error(`Service Account JSON 格式无效：${err.message}`);
+  }
+  if (!obj || typeof obj !== 'object') throw new Error('Service Account JSON 必须为 JSON 对象');
+  const projectId = rtStr(obj.project_id);
+  const clientEmail = rtStr(obj.client_email);
+  const privateKey = String(obj.private_key || '').replace(/\\n/g, '\n').trim();
+  const tokenUri = rtStr(obj.token_uri) || 'https://oauth2.googleapis.com/token';
+  if (!projectId || !clientEmail || !privateKey) {
+    throw new Error('Service Account JSON 缺少必要字段（project_id / client_email / private_key）');
+  }
+  return { project_id: projectId, client_email: clientEmail, private_key: privateKey, token_uri: tokenUri };
+}
+
+async function signVertexJwt(sa, nowSec = Math.floor(Date.now() / 1000)) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error('当前运行环境缺少 WebCrypto subtle，无法本地签名 Vertex SA JWT');
+  const header = { alg: 'RS256', typ: 'JWT' };
+  const payload = {
+    iss: sa.client_email,
+    scope: 'https://www.googleapis.com/auth/cloud-platform',
+    aud: sa.token_uri,
+    iat: nowSec,
+    exp: nowSec + 3600,
+  };
+  const signingInput = `${toBase64Url(JSON.stringify(header))}.${toBase64Url(JSON.stringify(payload))}`;
+  const keyData = pemToArrayBuffer(sa.private_key);
+  const cryptoKey = await subtle.importKey(
+    'pkcs8',
+    keyData,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sigBuf = await subtle.sign(
+    { name: 'RSASSA-PKCS1-v1_5' },
+    cryptoKey,
+    new TextEncoder().encode(signingInput),
+  );
+  return `${signingInput}.${toBase64Url(new Uint8Array(sigBuf))}`;
+}
+
+function buildVertexEndpoint({ projectId, region = 'global', model = '', customUrl = '' } = {}) {
+  const m = rtStr(model);
+  if (!m) throw new Error('Vertex AI 尚未填写 Model 名称（例：gemini-2.5-flash）');
+  const reg = rtStr(region) || 'global';
+  const rawCustom = rtStr(customUrl).replace(/\/+$/, '');
+  if (rawCustom) {
+    if (/:generateContent$/i.test(rawCustom)) return rawCustom;
+    return `${rawCustom}/v1/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(reg)}/publishers/google/models/${encodeURIComponent(m)}:generateContent`;
+  }
+  const hostPrefix = reg === 'global' ? 'aiplatform.googleapis.com' : `${reg}-aiplatform.googleapis.com`;
+  return `https://${hostPrefix}/v1/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(reg)}/publishers/google/models/${encodeURIComponent(m)}:generateContent`;
+}
+
+async function getVertexAccessToken(sa, fetchImpl, signal) {
+  const cacheKey = `${sa.client_email}|${sa.token_uri}`;
+  const cached = VERTEX_TOKEN_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now() + 120000) return cached.token;
+  const assertion = await signVertexJwt(sa);
+  const doFetch = fetchImpl || globalThis.fetch;
+  if (typeof doFetch !== 'function') throw new Error('当前环境不支持 fetch 请求');
+  let res;
+  try {
+    res = await doFetch(sa.token_uri, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal,
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion,
+      }).toString(),
+    });
+  } catch (err) {
+    throw new Error(`换取 Vertex OAuth2 Token 网络失败（手机端可能受 CORS 跨域限制，建议填写支持跨域的 Vertex 反代或改为“酒馆已保存连接配置”）：${err?.message || err}`);
+  }
+  if (!res || !res.ok) {
+    let errBody = '';
+    try { errBody = (await res.text()).slice(0, 220); } catch {}
+    throw new Error(`Vertex OAuth2 Token 换取失败 HTTP ${res?.status ?? '?'}${errBody ? `：${errBody}` : ''}`);
+  }
+  const data = await res.json();
+  if (!data?.access_token) throw new Error('Vertex OAuth2 响应未包含 access_token');
+  const expiresInSec = Number(data.expires_in) || 3600;
+  VERTEX_TOKEN_CACHE.set(cacheKey, {
+    token: data.access_token,
+    expiresAt: Date.now() + expiresInSec * 1000,
+  });
+  return data.access_token;
+}
+
+function buildCustomRoute(mode, taskKind, chosen = {}) {
+  const provider = ['openai', 'vertex_sa', 'st_profile'].includes(chosen.provider) ? chosen.provider : 'openai';
+  const transport = provider === 'vertex_sa'
+    ? 'vertex-sa'
+    : (provider === 'st_profile' ? 'st-profile' : 'openai-compatible');
+  return {
+    mode,
+    taskKind,
+    source: 'custom',
+    provider,
+    transport,
+    url: rtStr(chosen.url),
+    model: rtStr(chosen.model),
+    key: rtStr(chosen.key),
+    vertexRegion: rtStr(chosen.vertexRegion) || 'global',
+    vertexServiceAccountJson: String(chosen.vertexServiceAccountJson || ''),
+    stProfileId: rtStr(chosen.stProfileId),
+    maxTokens: clampTokens(chosen.maxTokens, 8192),
+    presetMode: chosen.presetMode === 'custom' ? 'custom' : 'follow_main',
+    presetName: rtStr(chosen.presetName),
+  };
+}
+
 function resolveApiRoute(apiSettings = {}, taskKind = 'variable') {
   const cfg = apiSettings && typeof apiSettings === 'object' ? apiSettings : {};
-  const mode = ['follow_main', 'shared_custom', 'separate'].includes(cfg.模式) ? cfg.模式 : 'follow_main';
+  const mode = ['follow_main', 'shared_custom', 'separate', 'per_task'].includes(cfg.模式) ? cfg.模式 : 'follow_main';
   const varApi = cfg.变量API && typeof cfg.变量API === 'object' ? cfg.变量API : {};
   const genApi = cfg.生成API && typeof cfg.生成API === 'object' ? cfg.生成API : {};
+
+  if (mode === 'per_task') {
+    if (taskKind === 'generation') {
+      const gSrc = ['follow_main', 'same_as_var', 'custom'].includes(genApi.source) ? genApi.source : 'follow_main';
+      if (gSrc === 'same_as_var') {
+        const vSrc = varApi.source === 'custom' ? 'custom' : 'follow_main';
+        return vSrc === 'custom'
+          ? buildCustomRoute(mode, taskKind, { ...varApi, maxTokens: genApi.maxTokens || varApi.maxTokens })
+          : {
+            mode, taskKind, source: 'follow_main', provider: 'host', transport: 'host',
+            url: '', model: 'host-main', key: '', vertexRegion: 'global', vertexServiceAccountJson: '', stProfileId: '',
+            maxTokens: clampTokens(genApi.maxTokens || varApi.maxTokens, 8192),
+            presetMode: genApi.presetMode === 'custom' ? 'custom' : 'follow_main', presetName: rtStr(genApi.presetName),
+          };
+      }
+      if (gSrc === 'custom') return buildCustomRoute(mode, taskKind, genApi);
+      return {
+        mode, taskKind, source: 'follow_main', provider: 'host', transport: 'host',
+        url: '', model: 'host-main', key: '', vertexRegion: 'global', vertexServiceAccountJson: '', stProfileId: '',
+        maxTokens: clampTokens(genApi.maxTokens, 8192),
+        presetMode: genApi.presetMode === 'custom' ? 'custom' : 'follow_main', presetName: rtStr(genApi.presetName),
+      };
+    }
+    const vSrc = varApi.source === 'custom' ? 'custom' : 'follow_main';
+    if (vSrc === 'custom') return buildCustomRoute(mode, taskKind, varApi);
+    return {
+      mode, taskKind, source: 'follow_main', provider: 'host', transport: 'host',
+      url: '', model: 'host-main', key: '', vertexRegion: 'global', vertexServiceAccountJson: '', stProfileId: '',
+      maxTokens: clampTokens(varApi.maxTokens, 8192),
+      presetMode: varApi.presetMode === 'custom' ? 'custom' : 'follow_main', presetName: rtStr(varApi.presetName),
+    };
+  }
 
   if (mode === 'follow_main') {
     const chosenPreset = taskKind === 'generation' ? genApi : varApi;
     return {
       mode,
       taskKind,
+      source: 'follow_main',
+      provider: 'host',
       transport: 'host',
       url: '',
       model: 'host-main',
       key: '',
+      vertexRegion: 'global',
+      vertexServiceAccountJson: '',
+      stProfileId: '',
+      maxTokens: clampTokens(chosenPreset.maxTokens, 8192),
       presetMode: chosenPreset.presetMode === 'custom' ? 'custom' : 'follow_main',
       presetName: rtStr(chosenPreset.presetName),
     };
   }
 
   const chosen = (mode === 'separate' && taskKind === 'generation') ? genApi : varApi;
-  return {
-    mode,
-    taskKind,
-    transport: 'openai-compatible',
-    url: rtStr(chosen.url),
-    model: rtStr(chosen.model),
-    key: rtStr(chosen.key),
-    presetMode: chosen.presetMode === 'custom' ? 'custom' : 'follow_main',
-    presetName: rtStr(chosen.presetName),
-  };
+  return buildCustomRoute(mode, taskKind, chosen);
 }
 
 function rtAbortError(message = '请求已取消（切换聊天或手动停止）') {
@@ -3545,7 +3750,7 @@ async function callRoutedLLM({
   taskKind = 'variable',
   prompt,
   systemPrompt = '',
-  responseLength = 1600,
+  responseLength = 8192,
   timeout = 90000,
   signal = null,
   fetchImpl = null,
@@ -3559,6 +3764,7 @@ async function callRoutedLLM({
   const finalSystemPrompt = `${presetHeader}${rtStr(systemPrompt)}`.trim();
   const promptText = String(prompt ?? '');
   const promptChars = promptText.length + finalSystemPrompt.length;
+  const maxTokens = clampTokens(route.transport === 'host' ? Math.max(Number(responseLength) || 0, route.maxTokens || 8192) : (route.maxTokens || responseLength), 8192);
 
   if (route.transport === 'host') {
     if (!host || typeof host.generate !== 'function') {
@@ -3575,7 +3781,7 @@ async function callRoutedLLM({
         host.generate({
           prompt: promptText,
           systemPrompt: finalSystemPrompt,
-          responseLength,
+          responseLength: maxTokens,
           timeout,
         }),
         abortPromise,
@@ -3589,6 +3795,10 @@ async function callRoutedLLM({
           taskKind,
           model: 'host-main',
           presetName: route.presetName,
+          endpoint: 'host.generate',
+          httpStatus: 200,
+          finishReason: '',
+          maxTokens,
           promptChars,
           responseChars: finalText.length,
           durationMs: Date.now() - started,
@@ -3596,6 +3806,128 @@ async function callRoutedLLM({
       };
     } finally {
       if (signal) signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  if (route.transport === 'st-profile') {
+    const ctx = host?.context?.() || {};
+    const svc = ctx.ConnectionManagerRequestService;
+    if (!route.stProfileId) {
+      throw new Error('尚未选择酒馆 Connection Profile ID，请在【设置】选择或填写配置 ID');
+    }
+    if (!svc || typeof svc.sendRequest !== 'function') {
+      throw new Error('当前酒馆未暴露 ConnectionManagerRequestService.sendRequest 接口（请升级酒馆或切回主 API / 自定义端点）');
+    }
+    const messages = [];
+    if (finalSystemPrompt) messages.push({ role: 'system', content: finalSystemPrompt });
+    messages.push({ role: 'user', content: promptText });
+    const res = await svc.sendRequest(route.stProfileId, messages, maxTokens);
+    const content = typeof res === 'string'
+      ? res
+      : String(res?.content ?? res?.text ?? res?.choices?.[0]?.message?.content ?? '');
+    if (!content.trim()) throw new Error('酒馆 Connection Profile 返回空文本');
+    return {
+      text: content,
+      telemetry: {
+        transport: 'st-profile',
+        mode: route.mode,
+        taskKind,
+        model: route.stProfileId,
+        presetName: route.presetName,
+        endpoint: `st-profile:${route.stProfileId}`,
+        httpStatus: 200,
+        finishReason: '',
+        maxTokens,
+        promptChars,
+        responseChars: content.length,
+        durationMs: Date.now() - started,
+      },
+    };
+  }
+
+  if (route.transport === 'vertex-sa') {
+    const sa = parseVertexServiceAccount(route.vertexServiceAccountJson);
+    const endpoint = buildVertexEndpoint({
+      projectId: sa.project_id,
+      region: route.vertexRegion || 'global',
+      model: route.model,
+      customUrl: route.url,
+    });
+    const doFetch = fetchImpl || globalThis.fetch;
+    if (typeof doFetch !== 'function') throw new Error('当前环境不支持 fetch 请求');
+
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (signal) signal.addEventListener('abort', onExternalAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), Math.max(1000, Number(timeout) || 90000));
+    try {
+      const accessToken = await getVertexAccessToken(sa, doFetch, controller.signal);
+      const bodyObj = {
+        contents: [{ role: 'user', parts: [{ text: promptText }] }],
+        generationConfig: {
+          temperature: taskKind === 'variable' ? 0.2 : 0.7,
+          maxOutputTokens: maxTokens,
+        },
+      };
+      if (finalSystemPrompt) {
+        bodyObj.systemInstruction = { parts: [{ text: finalSystemPrompt }] };
+      }
+      let res;
+      try {
+        res = await doFetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          signal: controller.signal,
+          body: JSON.stringify(bodyObj),
+        });
+      } catch (err) {
+        if (err?.name === 'AbortError') throw err;
+        throw new Error(`Vertex AI 请求失败（手机 WebView 若报 CORS 跨域，请填反代地址或切到“酒馆已保存连接配置”）：${err?.message || err}`);
+      }
+      if (!res || !res.ok) {
+        let errSnippet = '';
+        try { errSnippet = (await res.text()).slice(0, 260); } catch {}
+        throw new Error(`Vertex AI 返回异常 HTTP ${res?.status ?? '?'}${errSnippet ? `：${errSnippet}` : ''}`);
+      }
+      const data = await res.json();
+      const cand = data?.candidates?.[0] || {};
+      const parts = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
+      const rawContent = parts.filter((p) => !p?.thought && typeof p?.text === 'string').map((p) => p.text).join('');
+      const hasThought = parts.some((p) => p?.thought && String(p?.text || '').trim());
+      const finishReason = String(cand.finishReason || '');
+      if (!rawContent.trim()) {
+        throw new Error(hasThought
+          ? `Vertex AI 输出全部消耗在思考过程 (finishReason=${finishReason || '?'})，请增大最大输出上限或换用非思考模型`
+          : `Vertex AI 未返回有效文本 (finishReason=${finishReason || '?'})`);
+      }
+      return {
+        text: rawContent,
+        telemetry: {
+          transport: 'vertex-sa',
+          mode: route.mode,
+          taskKind,
+          model: route.model,
+          presetName: route.presetName,
+          endpoint,
+          httpStatus: res.status || 200,
+          finishReason,
+          maxTokens,
+          promptChars,
+          responseChars: rawContent.length,
+          durationMs: Date.now() - started,
+        },
+      };
+    } catch (error) {
+      if (error?.name === 'AbortError') {
+        throw signal?.aborted ? rtAbortError() : new Error(`Vertex AI 请求超时（>${Math.round((timeout || 90000) / 1000)}s）`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
     }
   }
 
@@ -3632,32 +3964,45 @@ async function callRoutedLLM({
       body: JSON.stringify({
         model: route.model,
         messages,
-        max_tokens: Math.min(8192, Math.max(128, Math.round(Number(responseLength) || 1600))),
+        temperature: taskKind === 'variable' ? 0.2 : 0.7,
+        max_tokens: maxTokens,
       }),
     });
 
     if (!res || !res.ok) {
       let errSnippet = '';
-      try { errSnippet = (await res.text()).slice(0, 180); } catch {}
+      try { errSnippet = (await res.text()).slice(0, 240); } catch {}
       throw new Error(`自定义 API 返回异常 HTTP ${res?.status ?? '?'}${errSnippet ? `：${errSnippet}` : ''}`);
     }
 
     const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content ?? data?.choices?.[0]?.text ?? '';
-    if (typeof content !== 'string' || !content.trim()) {
-      throw new Error('自定义 API 未返回有效文本 choices[0].message.content');
+    const choice = data?.choices?.[0] || {};
+    const msg = choice.message || {};
+    const rawContent = Array.isArray(msg.content)
+      ? msg.content.map((part) => (typeof part === 'string' ? part : part?.text || '')).join('')
+      : (msg.content ?? choice.text ?? '');
+    const finishReason = String(choice.finish_reason || '');
+    if (typeof rawContent !== 'string' || !rawContent.trim()) {
+      const hasReasoning = Boolean(String(msg.reasoning_content || '').trim());
+      throw new Error(hasReasoning
+        ? '模型将输出全部消耗在思考过程(reasoning_content)，正文 JSON 为空；请换用非思考模型或调高最大输出长度'
+        : '自定义 API 未返回有效文本 choices[0].message.content');
     }
 
     return {
-      text: content,
+      text: rawContent,
       telemetry: {
         transport: 'openai-compatible',
         mode: route.mode,
         taskKind,
         model: route.model,
         presetName: route.presetName,
+        endpoint,
+        httpStatus: res.status || 200,
+        finishReason,
+        maxTokens,
         promptChars,
-        responseChars: content.length,
+        responseChars: rawContent.length,
         durationMs: Date.now() - started,
       },
     };
@@ -3694,7 +4039,7 @@ async function testApiRoute({ host, apiSettings, taskKind = 'variable', fetchImp
       prompt: 'Connection check. Reply with OK only.',
       systemPrompt: 'Health check probe.',
       responseLength: 64,
-      timeout: 15000,
+      timeout: 20000,
       fetchImpl,
     });
     return {
@@ -3702,7 +4047,7 @@ async function testApiRoute({ host, apiSettings, taskKind = 'variable', fetchImp
       route,
       latencyMs: res.telemetry.durationMs,
       replyPreview: res.text.trim().slice(0, 60),
-      message: `连接成功 · ${res.telemetry.model} · ${res.telemetry.durationMs}ms`,
+      message: `连接成功 · ${res.telemetry.transport} · ${res.telemetry.model} · ${res.telemetry.durationMs}ms`,
     };
   } catch (error) {
     return {
@@ -3714,7 +4059,7 @@ async function testApiRoute({ host, apiSettings, taskKind = 'variable', fetchImp
   }
 }
 
-return { normalizeOpenAIChatUrl, resolveApiRoute, callRoutedLLM, testApiRoute };
+return { listHostConnectionProfiles, normalizeOpenAIChatUrl, parseVertexServiceAccount, signVertexJwt, buildVertexEndpoint, resolveApiRoute, callRoutedLLM, testApiRoute };
 })();
 
 // ---- lib/host.js ----
@@ -4000,7 +4345,214 @@ return { Host };
 })();
 
 // ---- lib/demo.js ----
-const { DEMO_STATE } = (() => {
+const { DEMO_STATE, createBlankState } = (() => {
+function createBlankState() {
+  return {
+    version: 2,
+    宿主: {
+      姓名: '',
+      性别: '女',
+      年龄: 20,
+      种族: '人类',
+      体质细节: '',
+      身份: '',
+      职业状态: {
+        表侧职业: '',
+        里侧职业: '',
+        当前锚点状态: '日常',
+        职业阶段: '',
+      },
+      等级: 1,
+      积分: 0,
+      体力: 100,
+      魔力: 0,
+      精神: 100,
+      战力: {
+        基础强度: 50,
+        爆发充能: 0,
+        战斗姿态: '非战斗',
+      },
+      外貌: '',
+      内心: '',
+      性格: {
+        善恶值: 50,
+        善恶描述: '',
+        淫乱度: 0,
+        淫乱描述: '',
+        堕落度: 0,
+        堕落描述: '',
+        综合描述: '',
+      },
+      身体: {
+        身体数据: {
+          身高: '165',
+          体重: '50',
+          罩杯: 'C',
+          体型: '',
+          胸围: '84',
+          腰围: '60',
+          臀围: '88',
+          腹围: '70',
+          性器官: '女性',
+          腹部: '',
+          描述: '',
+          基础: { 身高: 165, 体重: 50, 罩杯: 'C', 胸围: 84, 腰围: 60, 臀围: 88, 腹围: 70 },
+          修正: { 体重: 0, 罩杯: 0, 胸围: 0, 腰围: 0, 臀围: 0, 腹围: 0, 内容物重量: 0, 内容物腹围: 0 },
+          变化来源: [],
+        },
+        敏感度: 0,
+        身体变化: '',
+        概览: { 表情: '', 头部: '', 躯干: '', 左手: '', 右手: '', 下体: '', 左腿: '', 右腿: '' },
+        部位: {
+          口穴: { 开发度: 0, 描述: '未开发', 标签: [] },
+          小穴: { 开发度: 0, 描述: '未开发', 标签: [] },
+          阴唇: { 闭合度: 100, 厚度: '自然', 褶皱: '自然', 颜色: '自然', 对称: '对称', 描述: '未开发', 标签: [] },
+          阴蒂: { 开发度: 0, 描述: '未开发', 标签: [] },
+          尿道: { 开发度: 0, 描述: '未开发', 标签: [] },
+          乳头: { 开发度: 0, 描述: '未开发', 标签: [] },
+          菊穴: { 开发度: 0, 描述: '未开发', 标签: [] },
+        },
+        子宫: {
+          阶段: '未孕',
+          开发度: 0,
+          容量: 500,
+          当前内容量: 0,
+          内容物重量: 0,
+          图形: { 液体色: '#c97a95' },
+          图层: [],
+          内容物: [],
+          液体: [],
+          液体构成: [],
+          怀孕: { 状态: '未孕', 孕周: 0, 胎数: 0, 胎动: '无', 备注: '' },
+          卵巢: { 状态: '正常', 描述: '' },
+          子宫口: { 状态: '紧闭', 开合: '闭合', 描述: '' },
+          内壁: { 状态: '正常', 附着: '无', 描述: '' },
+          描述: '未开发',
+        },
+        体液: {
+          奶水: { 当前: 0, 上限: 80, 单位: 'ml', 描述: '尚未泌乳' },
+          膀胱: { 当前: 0, 上限: 500, 单位: 'ml', 描述: '' },
+          肠道: { 当前: 0, 上限: 2000, 单位: 'ml', 描述: '' },
+        },
+        毛发: {
+          阴毛: { 长度: 0, 单位: 'cm', 状态: '自然', 描述: '' },
+          腋毛: { 长度: 0, 单位: 'cm', 状态: '自然', 描述: '' },
+          肛毛: { 长度: 0, 单位: 'cm', 状态: '自然', 描述: '' },
+        },
+        异常状态: [],
+        纹身: [],
+        烙印: [],
+        改造: [],
+        催眠: [],
+      },
+      衣饰: {
+        服装: { 发型: '无', 胸罩: '无', 上衣: '无', 内裤: '无', 下装: '无', 袜子: '无', 鞋子: '无' },
+        饰品: { 头部: '无', 脖颈: '无', 左臂: '无', 右臂: '无', 腰部: '无', 左腿: '无', 右腿: '无' },
+        穿孔: { 耳朵: '无', 鼻子: '无', 嘴唇: '无', 舌头: '无', 左乳头: '无', 右乳头: '无', 肚脐: '无', 阴蒂: '无', 尿道: '无', 左阴唇: '无', 右阴唇: '无', 肛门: '无' },
+        玩具: { 鼻孔: '无', 口腔: '无', 耳道: '无', 左胸: '无', 右胸: '无', 双手: '无', 双腿: '无', 阴蒂: '无', 尿道: '无', 小穴: '无', 肛门: '无' },
+        衣物状态: { 破损: '', 污渍: '', 气味: '' },
+      },
+      性经验: {
+        人数: 0,
+        次数: 0,
+        高潮次数: 0,
+        性交次数: 0,
+        中出次数: 0,
+        出轨性交次数: 0,
+        虫姦次数: 0,
+        兽姦次数: 0,
+        出产次数: 0,
+        堕胎次数: 0,
+        出产性交次数: 0,
+        堕胎性交次数: 0,
+        体内精液: { 口腔: 0, 阴道: 0, 子宫: 0, 肛门: 0 },
+        关系物种: [
+          { 类别: '人形生物', 次数: 0, 物种描述: '' },
+          { 类别: '动物', 次数: 0, 物种描述: '' },
+          { 类别: '虫类', 次数: 0, 物种描述: '' },
+          { 类别: '触手', 次数: 0, 物种描述: '' },
+          { 类别: '魔物', 次数: 0, 物种描述: '' },
+        ],
+        行为: { 接吻: 0, 口交: 0, 乳交: 0, 手交: 0, 足交: 0, 颜射: 0, 精浴: 0, 吞精: 0, 肛交: 0, 小穴性交: 0, 潮吹: 0, 泌乳: 0 },
+      },
+      关系: {
+        人物列表: [],
+        性关系对象: [],
+        风评: { 在校: '', 家庭: '', 社交: '', 网络: '' },
+        性癖标签: [],
+      },
+      社交: {
+        人物列表: [],
+        风评: {
+          表世界: { 总体评价: '', 身份标签: '未记录', 曝光度: 0, 维度: { 职场与学校: '', 家庭亲友: '', 公众日常: '' } },
+          里世界: { 总体评价: '', 暗面代号: '无', 知名度: 0, 维度: { 网络暗面: '', 地下圈子: '', 异种与特殊传闻: '' } },
+          掉马风险: 0,
+          关联线索: '',
+        },
+      },
+      性癖: { 列表: [], 觉醒切片: {} },
+      技能与称号: {
+        常规技能: [],
+        色情技能: [],
+        称号成就: [],
+      },
+    },
+    系统: {
+      名称: '沙盒终端',
+      投影模式: '纯终端',
+      投影自定义描述: '',
+      作弊模式: false,
+      自动注入物品事实: false,
+      开启骰子检定: true,
+      叙事设置: { 人称: '第三人称', 篇幅预设: 'standard', 启用四行动美化: true },
+      线索簿: [],
+      过往任务: [],
+      接口设置: {
+        模式: 'follow_main',
+        变量API: { url: '', key: '', model: '', presetMode: 'follow_main', presetName: '' },
+        生成API: { url: '', key: '', model: '', presetMode: 'follow_main', presetName: '' },
+      },
+      C1: { 启用: true, 自动: true, 冷却秒: 4, 最后处理消息: '', 最后运行: '', 最后结果: '待命', 运行次数: 0 },
+      C2: { 启用: false, 模式: '只读', 卡片哈希: '', 插件哈希: '', 差异: 0, 冲突: 0, 最后读取: '', 最后同步: '', 最后结果: '未连接', 写入次数: 0 },
+      C3: { 启用: true, 每日上限: 40, 日期: '', 今日次数: 0, 今日尝试: 0, 累计字符: 0, 最近耗时ms: 0, 冲突: 0, 重试: { 次数: 0, 最大: 2, 下次: '' }, 审计: [] },
+      主推主题: '',
+      激活主题线: [],
+      主题线: {
+        bnwo_queen: { 名称: '媚黑女王', 图标: 'bnwo', 状态: '暂停', 阶段: '未激活', 称号: '', 主进度标签: '媚黑度', 主进度: 0, 阶段定性: '', 简介: '城市夜场、黑桃皇后、QOS/BNWO 秩序。' },
+        insect_wife: { 名称: '虫妻线', 图标: 'insect', 状态: '暂停', 阶段: '未激活', 称号: '', 主进度标签: '虫巢同化度', 主进度: 0, 阶段定性: '', 简介: '地下虫巢、虫精中毒与虫巢苗床。' },
+        monster_rbq: { 名称: '异种肉便器', 图标: 'monster', 状态: '暂停', 阶段: '未激活', 称号: '', 主进度标签: '肉便器驯化度', 主进度: 0, 阶段定性: '', 简介: '地下异种、冒险者协会、夜潮沙龙与黑市。' },
+        dog_wife: { 名称: '犬妻', 图标: 'dog', 状态: '暂停', 阶段: '未激活', 称号: '', 主进度标签: '犬妻驯化度', 主进度: 0, 阶段定性: '', 简介: '兽妻线分支之一：对犬科气味、锁结与支配秩序的从属驯化。' },
+        horse_wife: { 名称: '马妻', 图标: 'horse', 状态: '暂停', 阶段: '未激活', 称号: '', 主进度标签: '马妻臣服度', 主进度: 0, 阶段定性: '', 简介: '兽妻线分支之一：面对庞大马科体格时的极端顺从与承载开发。' },
+      },
+      主题进度: { bnwo_queen: { 主进度: 0 }, insect_wife: { 主进度: 0 }, monster_rbq: { 主进度: 0 }, dog_wife: { 主进度: 0 }, horse_wife: { 主进度: 0 } },
+      主线任务: null,
+      支线任务: [],
+      商店: {
+        分类标签: ['全部', '上衣', '下装', '内衣', '情趣制服', '道具', '饰品', '消耗品', '服务'],
+        货架: [],
+        背包: [],
+      },
+      记录: {
+        改造时间线: [],
+        装备档案: [],
+        计数: [],
+        事件: [],
+        其他记录: '',
+      },
+    },
+    世界: {
+      时间: '',
+      地点: '',
+      环境: '',
+      幻想模式: '关闭',
+      色情值: 15,
+      色情值锁定: true,
+      当前遭遇: { 激活: false, 名称: '', 威胁等级: 1, 敌方韧性: 100, 脱困进度: 0, 核心主题: [], 备注: '' },
+      剧情引擎: { 当前阶段: '和平日常', 锁死当前阶段: false, 下一阶段预设: '自由无干预', 节奏备注: '' },
+    },
+  };
+}
+
 const DEMO_STATE = {
   version: 2,
   宿主: {
@@ -4699,16 +5251,132 @@ const DEMO_STATE = {
   },
 };
 
-return { DEMO_STATE };
+return { DEMO_STATE, createBlankState };
 })();
 
 // ---- lib/store.js ----
-const { Store, normalizeState, dedupeState, getPath, setPath } = (() => {
+const { Store, normalizeState, normalizeApiSettings, dedupeState, getPath, setPath, saveGlobalApiSettings, loadGlobalApiSettings, listSavedChats, deleteSavedChat } = (() => {
 
 
 
 const KEY = 'hq_system_v7_';
+const GLOBAL_API_KEY = 'hq_global_api_settings_v1';
 const clone = (value) => JSON.parse(JSON.stringify(value));
+
+function normalizeApiEndpointCfg(raw, defaultSource = 'follow_main') {
+  const c = isObject(raw) ? raw : {};
+  const maxTk = Math.round(Number(c.maxTokens));
+  return {
+    source: ['follow_main', 'same_as_var', 'custom'].includes(c.source) ? c.source : defaultSource,
+    provider: ['openai', 'vertex_sa', 'st_profile'].includes(c.provider) ? c.provider : 'openai',
+    url: String(c.url || ''),
+    key: String(c.key || ''),
+    model: String(c.model || ''),
+    vertexRegion: String(c.vertexRegion || 'global'),
+    vertexServiceAccountJson: String(c.vertexServiceAccountJson || ''),
+    stProfileId: String(c.stProfileId || ''),
+    maxTokens: Number.isFinite(maxTk) && maxTk >= 256 ? Math.min(32768, maxTk) : 8192,
+    presetMode: c.presetMode === 'custom' ? 'custom' : 'follow_main',
+    presetName: String(c.presetName || ''),
+  };
+}
+
+function normalizeApiSettings(raw) {
+  const c = isObject(raw) ? raw : {};
+  const mode = ['follow_main', 'shared_custom', 'separate', 'per_task'].includes(c.模式) ? c.模式 : 'follow_main';
+  const defVarSrc = (mode === 'shared_custom' || mode === 'separate') ? 'custom' : 'follow_main';
+  const defGenSrc = mode === 'separate' ? 'custom' : (mode === 'shared_custom' ? 'same_as_var' : 'follow_main');
+  return {
+    模式: mode,
+    变量API: normalizeApiEndpointCfg(c.变量API, defVarSrc),
+    生成API: normalizeApiEndpointCfg(c.生成API, defGenSrc),
+  };
+}
+
+function saveGlobalApiSettings(apiCfg) {
+  try {
+    if (typeof localStorage === 'undefined' || typeof localStorage.setItem !== 'function') return false;
+    localStorage.setItem(GLOBAL_API_KEY, JSON.stringify(normalizeApiSettings(apiCfg)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadGlobalApiSettings() {
+  try {
+    if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return null;
+    const raw = localStorage.getItem(GLOBAL_API_KEY);
+    if (!raw) return null;
+    return normalizeApiSettings(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function listSavedChats(currentChatId = '') {
+  const list = [];
+  try {
+    if (typeof localStorage === 'undefined') return list;
+    const keys = [];
+    if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (k) keys.push(k);
+      }
+    } else {
+      for (const k of Object.keys(localStorage)) keys.push(k);
+    }
+    for (const fullKey of keys) {
+      if (!fullKey.startsWith(KEY)) continue;
+      const chatId = fullKey.slice(KEY.length);
+      if (!chatId) continue;
+      let rawText = '';
+      try { rawText = localStorage.getItem(fullKey) || ''; } catch {}
+      let parsed = null;
+      let corrupt = false;
+      try { parsed = rawText ? JSON.parse(rawText) : null; } catch { corrupt = true; }
+      const h = parsed?.宿主 || {};
+      const npcs = Array.isArray(h?.社交?.人物列表) ? h.社交.人物列表 : [];
+      const sk = Array.isArray(h?.技能与称号?.常规技能) ? h.技能与称号.常规技能 : [];
+      list.push({
+        key: fullKey,
+        chatId,
+        isCurrent: chatId === String(currentChatId || ''),
+        isSlot: chatId.startsWith('slot:'),
+        hostName: String(h.姓名 || ''),
+        level: Number(h.等级) || 1,
+        points: Number(h.积分) || 0,
+        npcCount: npcs.length,
+        skillCount: sk.length,
+        savedAt: String(parsed?._meta?.savedAt || ''),
+        revision: Number(parsed?._meta?.revision) || 0,
+        bytes: rawText.length,
+        corrupt,
+      });
+    }
+  } catch {}
+  list.sort((a, b) => {
+    if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+    return String(b.savedAt || '').localeCompare(String(a.savedAt || ''));
+  });
+  return list;
+}
+
+function deleteSavedChat(chatId) {
+  const id = String(chatId || '').trim();
+  if (!id) return false;
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    if (typeof localStorage.removeItem === 'function') {
+      localStorage.removeItem(`${KEY}${id}`);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 function isObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value);
@@ -4791,12 +5459,12 @@ function dedupeState(state) {
 function normalizeC1(raw) {
   const c = isObject(raw) ? raw : {};
   return {
-    启用: Boolean(c.启用),
+    启用: c.启用 !== false,
     自动: c.自动 !== false,
     冷却秒: Math.min(30, Math.max(1, Number(c.冷却秒) || 4)),
     最后处理消息: String(c.最后处理消息 || ''),
     最后运行: String(c.最后运行 || ''),
-    最后结果: String(c.最后结果 || '未运行'),
+    最后结果: String(c.最后结果 || '待命'),
     运行次数: Math.max(0, Number(c.运行次数) || 0),
   };
 }
@@ -4856,12 +5524,13 @@ function normalizeC3(raw) {
 }
 
 function normalizeState(raw) {
-  const state = raw && typeof raw === 'object' ? clone(raw) : clone(DEMO_STATE);
+  const blank = createBlankState();
+  const state = raw && typeof raw === 'object' ? clone(raw) : blank;
   delete state._meta;
   state.version = 1;
-  state.宿主 ||= clone(DEMO_STATE.宿主);
-  state.系统 ||= clone(DEMO_STATE.系统);
-  state.世界 ||= clone(DEMO_STATE.世界);
+  state.宿主 ||= clone(blank.宿主);
+  state.系统 ||= clone(blank.系统);
+  state.世界 ||= clone(blank.世界);
   state.系统.C1 = normalizeC1(state.系统.C1);
   state.系统.C2 = normalizeC2(state.系统.C2);
   state.系统.C3 = normalizeC3(state.系统.C3);
@@ -4956,13 +5625,7 @@ function normalizeState(raw) {
     下一阶段预设: String(state.世界.剧情引擎.下一阶段预设 || '自由无干预'),
     节奏备注: String(state.世界.剧情引擎.节奏备注 || ''),
   } : { 当前阶段: '和平日常', 锁死当前阶段: false, 下一阶段预设: '自由无干预', 节奏备注: '' };
-  state.系统.接口设置 ||= {
-    模式: 'follow_main',
-    变量API: { url: '', key: '', model: '', presetMode: 'follow_main', presetName: '' },
-    生成API: { url: '', key: '', model: '', presetMode: 'follow_main', presetName: '' },
-  };
-  state.系统.接口设置.变量API ||= { url: '', key: '', model: '', presetMode: 'follow_main', presetName: '' };
-  state.系统.接口设置.生成API ||= { url: '', key: '', model: '', presetMode: 'follow_main', presetName: '' };
+  state.系统.接口设置 = normalizeApiSettings(state.系统.接口设置);
   state.宿主.性经验 ||= {};
   if (!Array.isArray(state.宿主.性经验.统计项)) {
     const se = state.宿主.性经验;
@@ -5099,8 +5762,9 @@ function normalizeState(raw) {
 function arrFrom(v) { return Array.isArray(v) ? v : []; }
 
 class Store {
-  constructor(chatId = 'default') {
+  constructor(chatId = 'default', { seedDemo = false } = {}) {
     this.chatId = String(chatId || 'default');
+    this.seedDemo = Boolean(seedDemo);
     this.state = null;
     this.listeners = new Set();
     this.snapshots = [];
@@ -5115,6 +5779,15 @@ class Store {
     return `${KEY}${this.chatId}`;
   }
 
+  defaultInitialState() {
+    const base = this.seedDemo ? clone(DEMO_STATE) : createBlankState();
+    if (!this.seedDemo) {
+      const globalApi = loadGlobalApiSettings();
+      if (globalApi) base.系统.接口设置 = clone(globalApi);
+    }
+    return normalizeState(base);
+  }
+
   load() {
     let rawText = null;
     this.corruptRaw = '';
@@ -5124,7 +5797,7 @@ class Store {
     } catch (error) {
       this.loadStatus = 'unavailable';
       this.lastSaveError = String(error?.message || error || '读取存储失败');
-      this.state = normalizeState(clone(DEMO_STATE));
+      this.state = this.defaultInitialState();
       return this.state;
     }
 
@@ -5132,7 +5805,7 @@ class Store {
       this.loadStatus = 'empty';
       this.revision = 0;
       this.lastMigrationDigest = '';
-      this.state = normalizeState(clone(DEMO_STATE));
+      this.state = this.defaultInitialState();
       this.save();
       return this.state;
     }
@@ -5146,7 +5819,7 @@ class Store {
       this.loadStatus = 'corrupt';
       this.corruptRaw = rawText;
       this.revision = 0;
-      this.state = normalizeState(clone(DEMO_STATE));
+      this.state = this.defaultInitialState();
       return this.state;
     }
 
@@ -5161,7 +5834,7 @@ class Store {
   resetCorruptToDemo() {
     this.corruptRaw = '';
     this.loadStatus = 'empty';
-    this.state = normalizeState(clone(DEMO_STATE));
+    this.state = this.defaultInitialState();
     return this.save();
   }
 
@@ -5220,6 +5893,81 @@ class Store {
   }
 
   reset() {
+    const prev = this.state;
+    this.snapshot();
+    this.state = this.defaultInitialState();
+    this.lastMigrationDigest = '';
+    const saved = this.save();
+    if (!saved.ok) {
+      this.state = prev;
+      this.snapshots.pop();
+    }
+    return saved;
+  }
+
+  resetBlank({ keepApi = true } = {}) {
+    const prev = this.state;
+    const preservedApi = keepApi ? clone(this.state?.系统?.接口设置 || loadGlobalApiSettings() || createBlankState().系统.接口设置) : null;
+    this.snapshot();
+    const blank = createBlankState();
+    if (preservedApi) blank.系统.接口设置 = preservedApi;
+    this.state = normalizeState(blank);
+    this.lastMigrationDigest = '';
+    const saved = this.save();
+    if (!saved.ok) {
+      this.state = prev;
+      this.snapshots.pop();
+    }
+    return saved;
+  }
+
+  saveNamedSlot(slotName) {
+    const clean = String(slotName || '').trim().slice(0, 60);
+    if (!clean) return { ok: false, error: '备份名称不能为空' };
+    const slotId = `slot:${clean}`;
+    const payload = {
+      ...this.state,
+      _meta: {
+        revision: this.revision,
+        lastMigrationDigest: this.lastMigrationDigest || '',
+        savedAt: new Date().toISOString(),
+        sourceChatId: this.chatId,
+      },
+    };
+    try {
+      localStorage.setItem(`${KEY}${slotId}`, JSON.stringify(payload));
+      return { ok: true, chatId: slotId, error: '' };
+    } catch (err) {
+      return { ok: false, chatId: slotId, error: String(err?.message || err || '写入备份槽失败') };
+    }
+  }
+
+  cloneFromChat(sourceChatId) {
+    const srcId = String(sourceChatId || '').trim();
+    if (!srcId) return { ok: false, error: '源存档 ID 为空' };
+    try {
+      const raw = localStorage.getItem(`${KEY}${srcId}`);
+      if (!raw) return { ok: false, error: '未找到指定存档' };
+      const parsed = JSON.parse(raw);
+      if (!isObject(parsed)) return { ok: false, error: '源存档格式不是对象' };
+      const prev = this.state;
+      this.snapshot();
+      const preservedApi = clone(this.state?.系统?.接口设置 || null);
+      this.state = normalizeState(parsed);
+      if (preservedApi && !parsed?.系统?.接口设置) this.state.系统.接口设置 = preservedApi;
+      const saved = this.save();
+      if (!saved.ok) {
+        this.state = prev;
+        this.snapshots.pop();
+        return { ok: false, error: saved.error };
+      }
+      return { ok: true, error: '' };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err || '载入存档失败') };
+    }
+  }
+
+  loadDemo() {
     const prev = this.state;
     this.snapshot();
     this.state = normalizeState(clone(DEMO_STATE));
@@ -5357,15 +6105,16 @@ class Store {
   }
 }
 
-return { Store, normalizeState, dedupeState, getPath, setPath };
+return { Store, normalizeState, normalizeApiSettings, dedupeState, getPath, setPath, saveGlobalApiSettings, loadGlobalApiSettings, listSavedChats, deleteSavedChat };
 })();
 
 // ---- lib/sidecar.js ----
-const { buildFactBlock, buildSidecarPrompt, parseCandidates, parseOps, validateOps, validateCandidates, runSidecar } = (() => {
+const { buildFactBlock, buildSidecarPrompt, parseCandidates, parseOps, normalizeSidecarOp, validateOps, validateCandidates, runSidecar } = (() => {
 
 
-const MAX_FACT_CHARS = 2400;
-const MAX_MESSAGE_CHARS = 4200;
+
+const MAX_FACT_CHARS = 3200;
+const MAX_MESSAGE_CHARS = 7200;
 
 function clip(text, max) {
   const s = String(text || '').replace(/\s+/g, ' ').trim();
@@ -5377,9 +6126,12 @@ function themeSummary(state) {
   const lines = [];
   for (const [id, meta] of Object.entries(state.系统?.主题线 || {})) {
     const progress = state.系统?.主题进度?.[id] || {};
-    lines.push(`${id}｜${meta.状态 || '暂停'}｜${meta.阶段 || ''}｜${meta.主进度标签 || '进度'} ${progress.主进度 ?? meta.主进度 ?? 0}${active.has(id) ? '｜激活' : ''}`);
+    const val = Number(progress.主进度 ?? meta.主进度 ?? 0) || 0;
+    const isAct = active.has(id) || meta.状态 === '激活';
+    if (!isAct && val <= 0) continue;
+    lines.push(`${id}｜${meta.状态 || '暂停'}｜${meta.阶段 || ''}｜${meta.主进度标签 || '进度'} ${val}${active.has(id) ? '｜激活' : ''}`);
   }
-  return lines.join('\n');
+  return lines.join('\n') || '无激活主题（可按需触发激活）';
 }
 
 function recordSummary(state) {
@@ -5408,17 +6160,23 @@ function buildFactBlock(state) {
   const stageEng = world.剧情引擎 || {};
   const hypnos = (body.催眠 || []).slice(0, 6).map((h) => `${h.词条名 || h.类型 || '暗示'}(${h.层级 || '低阶'}/强度${h.强度 ?? 0})`).join('、');
   const pendingClues = (state.系统?.线索簿 || []).filter((c) => c.状态 === '待探索').slice(0, 6).map((c) => c.标题).join('、');
+  const sk = host.技能与称号 || {};
+  const normSkills = (sk.常规技能 || []).map((s) => (typeof s === 'object' ? `${s.名称}(${s.等级 || 'Lv.1'})` : String(s))).join('、');
+  const eroticSkills = (sk.色情技能 || []).map((s) => (typeof s === 'object' ? `${s.名称}(${s.等级 || 'Lv.1'})` : String(s))).join('、');
+  const titles = (sk.称号成就 || []).map((s) => (typeof s === 'object' ? s.名称 : String(s))).join('、');
+  const cup = data.基础?.罩杯 || data.罩杯 || body.罩杯 || '?';
   const text = [
     `时间 ${world.时间 || '?'}｜地点 ${world.地点 || '?'}｜环境 ${world.环境 || '?'}｜世界观 幻想:${world.幻想模式 || '关闭'}/色情值${world.色情值 ?? 15}${world.色情值锁定 !== false ? '(锁定)' : '(可演化)'}｜剧情阶段 ${stageEng.当前阶段 || '和平日常'}${stageEng.锁死当前阶段 ? '(已锁死)' : ''}`,
-    `终端 ${state.系统?.名称 || '沙盒终端'}（${state.系统?.投影模式 || '纯终端'}）｜宿主 ${host.姓名 || '?'}｜${host.性别 || '?'}｜${host.种族 || '人类'}｜${host.年龄 || '?'}岁｜Lv.${host.等级 ?? '?'}｜积分 ${host.积分 ?? '?'}｜锚点:${career.当前锚点状态 || '日常'}`,
+    `终端 ${state.系统?.名称 || '沙盒终端'}（${state.系统?.投影模式 || '纯终端'}）｜宿主 ${host.姓名 || '未建档'}｜${host.性别 || '?'}｜${host.种族 || '人类'}｜${host.年龄 || '?'}岁｜Lv.${host.等级 ?? '?'}｜积分 ${host.积分 ?? '?'}｜锚点:${career.当前锚点状态 || '日常'}`,
     `状态 体力${host.体力 ?? '?'}/魔力${host.魔力 ?? 0}/精神${host.精神 ?? '?'}｜战力 ${power.基础强度 ?? 60}(${power.战斗姿态 || '非战斗'})`,
     `性格 善恶${host.性格?.善恶值 ?? '?'}/淫乱${host.性格?.淫乱度 ?? '?'}/堕落${host.性格?.堕落度 ?? '?'}`,
-    `身体 ${data.基础?.身高 || data.身高 || '?'}cm/${data.基础?.体重 || data.体重 || '?'}kg/${data.罩杯 || '?'}｜部位 ${parts || '无'}｜子宫 ${u.阶段 || '未孕'} ${u.当前内容量 ?? 0}/${u.容量 ?? 500}ml`,
+    `身体 ${data.基础?.身高 || data.身高 || '?'}cm/${data.基础?.体重 || data.体重 || '?'}kg/${cup}｜部位 ${parts || '无'}｜子宫 ${u.阶段 || '未孕'} ${u.当前内容量 ?? 0}/${u.容量 ?? 500}ml`,
     `催眠 ${hypnos || '无'}｜待探索线索 ${pendingClues || '无'}`,
     enc.激活 ? `当前遭遇 ${enc.名称 || '未命名'}(Lv.${enc.威胁等级 ?? 1}/韧性${enc.敌方韧性 ?? 100}/脱困${enc.脱困进度 ?? 0}%)` : '',
-    `衣饰 ${JSON.stringify(cloth.服装 || {})}｜玩具 ${JSON.stringify(cloth.玩具 || {})}`,
+    `服装 ${JSON.stringify(cloth.服装 || {})}｜饰品 ${JSON.stringify(cloth.饰品 || {})}｜玩具 ${JSON.stringify(cloth.玩具 || {})}`,
+    `技能 常规:[${normSkills || '无'}]｜色情:[${eroticSkills || '无'}]｜称号:[${titles || '无'}]`,
     `社交在场与人物 ${people || '无'}`,
-    `风评 表[${rep.表世界?.身份标签 || '普通'}]曝光${rep.表世界?.曝光度 ?? 0}｜里[${rep.里世界?.暗面代号 || '无'}]名${rep.里世界?.知名度 ?? 0}｜掉马${rep.掉马风险 ?? 0}`,
+    `风评 表[${rep.表世界?.身份标签 || '未记录'}]曝光${rep.表世界?.曝光度 ?? 0}｜里[${rep.里世界?.暗面代号 || '无'}]名${rep.里世界?.知名度 ?? 0}｜掉马${rep.掉马风险 ?? 0}`,
     `性癖 ${fetishes || '无'}｜关系物种 ${species || '无'}`,
     `主题\n${themeSummary(state)}`,
     `记录\n${recordSummary(state)}`,
@@ -5434,19 +6192,30 @@ function buildSidecarPrompt(state, messages, { mode = 'manual', turn = 0 } = {})
     .slice(-6)
     .map((m) => {
       const who = m.is_user ? '用户' : (m.name || '角色');
-      return `${who}: ${clip(m.mes, 700)}`;
+      return `${who}: ${clip(m.mes, 1400)}`;
     })
     .join('\n');
   const recentClipped = clip(recent, MAX_MESSAGE_CHARS);
   return [
     '你是角色卡的“语义状态记录员”，只负责把最近对话中已明确发生且有原文依据的变化写成 JSON 候选数组。',
     '不要写正文，不要编造未发生的剧情；没有变化就返回 []。',
-    '每条候选对象建议包含：{ "op": "replace|set|delta|add|remove", "path": "/宿主|系统|世界/...", "value": ..., "confidence": 0.0~1.0, "evidence": "20字内原文依据" }。',
+    '每条候选对象格式：{ "op": "replace|set|delta|add|remove", "path": "/宿主|系统|世界/...", "value": ..., "confidence": 0.0~1.0, "evidence": "20字内原文依据" }。',
+    '【合法路径与操作规范（严禁对字符串/数字叶子节点使用 add）】',
+    '- 字符串/数值叶子（用 set 或 delta）：/世界/时间、/世界/地点、/世界/环境、/宿主/姓名、/宿主/身份、/宿主/外貌、/宿主/体力、/宿主/魔力、/宿主/精神、/宿主/职业状态/表侧职业、/宿主/职业状态/里侧职业、/宿主/职业状态/当前锚点状态、/宿主/衣饰/服装/{发型|胸罩|上衣|内裤|下装|袜子|鞋子}、/宿主/衣饰/饰品/{头部|脖颈|左臂|右臂|腰部|左腿|右腿}、/宿主/衣饰/穿孔/*、/宿主/衣饰/玩具/*',
+    '- 数组容器（新增条目才用 op:"add"，value 必须为完整对象，勿加 /- 后缀）：',
+    '  * /宿主/技能与称号/常规技能 -> {"名称":"初级马匹驯化","等级":"Lv.1","类别":"常规","描述":"..."}',
+    '  * /宿主/技能与称号/色情技能 -> {"名称":"...","等级":"Lv.1","关联":"...","描述":"..."}',
+    '  * /宿主/技能与称号/称号成就 -> {"名称":"...","品质":"常规","佩戴":false,"来源":"...","效果":"..."}',
+    '  * /宿主/社交/人物列表 -> {"人物":"马库斯","身份":"外城防务重装教官","重要度":"重要","在场":true,"好感":10,"支配":55,"疑虑":20,"描述":"..."}',
+    '  * /宿主/性癖/列表 -> {"名称":"...","类别":"...","等级":1,"经验":20,"描述":"..."}',
+    '  * /宿主/身体/催眠 -> {"层级":"低阶|中阶|高阶","媒介":"...","词条名":"...","激发口令":"...","强度":40,"持续":"...","解除条件":"..."}',
+    '  * /系统/线索簿 -> {"标题":"...","地点":"...","摘要":"...","状态":"待探索"}',
+    '  * /系统/商店/背包 -> {"名称":"...","类目":"饰品","数量":1,"状态":"已佩戴","描述":"..."}',
     '性格三轴校准：纯爱伴侣间的热情索求、高频亲密与高潮只升 /宿主/性格/淫乱度，严禁误加 堕落度；仅发生背德、羞耻破防、露出/公用/异种顺从时才提升 /宿主/性格/堕落度。',
     '防路人膨胀原则：仅收录会长期反复出场的关键人物进 /宿主/社交/人物列表（可附带 种族/里身份/外貌/性格口癖/关系阶段 与 关键事件），单次路人、一次性敌人或群演严禁入表；不得覆盖已标记 锁定=true 的人物。',
-    '多规则联动捕获：1) 战斗/受制/自控交锋同步更新 /宿主/体力、/宿主/魔力、/宿主/战力、/宿主/职业状态/当前锚点状态 与 /世界/当前遭遇；2) 三阶催眠写入 /宿主/身体/催眠（含 层级[低阶/中阶/高阶]、媒介、词条名、激发口令、持续、解除条件），注意“泌乳诱导”属生理机制严禁归入催眠；3) 跨物种出轨、出产性交、堕胎性交需联动累加 /宿主/性经验 对应字段（出轨性交次数/出产次数/堕胎次数/出产性交次数/堕胎性交次数）、子宫与掉马风险；4) 性癖首次升至 Lv.3 时，总结一句 25–45 字日常条件反射习惯写入该性癖的 觉醒癖好 与 三态切片；5) 正文新出现的未探索传闻/支线钩子写入 /系统/线索簿，新触发 DLC 路线（如 magical_girl/dragon_wife）可动态注册到 /系统/主题线 与 /系统/激活主题线。',
+    '多规则联动捕获：1) 战斗/受制/自控交锋同步更新 /宿主/体力、/宿主/魔力、/宿主/战力、/宿主/职业状态/当前锚点状态 与 /世界/当前遭遇；2) 三阶催眠写入 /宿主/身体/催眠，注意“泌乳诱导”属生理机制严禁归入催眠；3) 跨物种出轨、出产性交、堕胎性交需联动累加 /宿主/性经验 对应字段（出轨性交次数/出产次数/堕胎次数/出产性交次数/堕胎性交次数）、子宫与掉马风险；4) 性癖首次升至 Lv.3 时，总结一句 25–45 字日常条件反射习惯写入该性癖的 觉醒癖好 与 三态切片；5) 正文新出现的未探索传闻/支线钩子写入 /系统/线索簿，新触发剧情主题线（如 magical_girl/dragon_wife/horse_wife）可动态注册到 /系统/主题线 与 /系统/激活主题线。',
     '世界风气与保护约束：物种大类仅限 人形生物/动物/虫类/触手/魔物；若 /世界/色情值锁定=false，仅在大范围社会传播事件后可提议 +1~+5 修改 /世界/色情值；禁止改写积分、作弊模式、幻想模式、色情值锁定、投影模式、叙事设置、开启骰子检定、C1/C2/C3 或接口设置；若剧情阶段锁开启，严禁改动 /世界/剧情引擎。',
-    '输出纯 JSON 数组，不要 markdown 代码围栏，不要解释。',
+    '输出纯 JSON 数组，不要 markdown 代码围栏，不要解释，确保 JSON 字符串完整闭合（每条字符串控制在 60 字以内，防截断）。',
     mode === 'auto'
       ? '自动补记：只提取最新一轮角色回复中新增的可验证变化，勿重复旧回合累计。'
       : '手动补记：可核对最近数轮遗漏变化，勿重复已有事件。',
@@ -5459,21 +6228,65 @@ function buildSidecarPrompt(state, messages, { mode = 'manual', turn = 0 } = {})
   ].join('\n');
 }
 
+function salvageTruncatedJsonArray(body) {
+  const start = body.indexOf('[');
+  if (start < 0) return [];
+  const items = [];
+  let inString = false;
+  let escape = false;
+  let depth = 0;
+  let objStart = -1;
+  for (let i = start + 1; i < body.length; i += 1) {
+    const ch = body[i];
+    if (inString) {
+      if (escape) {
+        escape = false;
+      } else if (ch === '\\') {
+        escape = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '{') {
+      if (depth === 0) objStart = i;
+      depth += 1;
+    } else if (ch === '}') {
+      if (depth > 0) depth -= 1;
+      if (depth === 0 && objStart >= 0) {
+        const chunk = body.slice(objStart, i + 1);
+        objStart = -1;
+        try {
+          const parsed = JSON.parse(chunk);
+          if (parsed && typeof parsed === 'object' && parsed.op && parsed.path) {
+            items.push(parsed);
+          }
+        } catch {}
+      }
+    }
+  }
+  return items;
+}
+
 function parseCandidates(raw) {
-  const s = String(raw || '').trim();
-  if (!s) return { ok: true, candidates: [], parseError: '', rawFormat: 'empty' };
+  const s = String(raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  if (!s) return { ok: true, candidates: [], parseError: '', rawFormat: 'empty', truncated: false, warning: '' };
   const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const body = (fenced ? fenced[1] : s).trim();
-  if (!body) return { ok: false, candidates: [], parseError: '模型返回空代码块，无法解析候选 JSON', rawFormat: 'invalid' };
+  if (!body) return { ok: false, candidates: [], parseError: '模型返回空代码块，无法解析候选 JSON', rawFormat: 'invalid', truncated: false, warning: '' };
   try {
     const parsed = JSON.parse(body);
-    if (Array.isArray(parsed)) return { ok: true, candidates: parsed, parseError: '', rawFormat: 'json' };
+    if (Array.isArray(parsed)) return { ok: true, candidates: parsed, parseError: '', rawFormat: 'json', truncated: false, warning: '' };
     if (parsed && typeof parsed === 'object') {
-      if (Array.isArray(parsed.ops)) return { ok: true, candidates: parsed.ops, parseError: '', rawFormat: 'json' };
-      if (Array.isArray(parsed.candidates)) return { ok: true, candidates: parsed.candidates, parseError: '', rawFormat: 'json' };
-      if (parsed.op && parsed.path) return { ok: true, candidates: [parsed], parseError: '', rawFormat: 'json' };
+      if (Array.isArray(parsed.ops)) return { ok: true, candidates: parsed.ops, parseError: '', rawFormat: 'json', truncated: false, warning: '' };
+      if (Array.isArray(parsed.candidates)) return { ok: true, candidates: parsed.candidates, parseError: '', rawFormat: 'json', truncated: false, warning: '' };
+      if (parsed.op && parsed.path) return { ok: true, candidates: [parsed], parseError: '', rawFormat: 'json', truncated: false, warning: '' };
     }
-    return { ok: false, candidates: [], parseError: 'JSON 根节点不是数组或候选对象', rawFormat: 'invalid' };
+    return { ok: false, candidates: [], parseError: 'JSON 根节点不是数组或候选对象', rawFormat: 'invalid', truncated: false, warning: '' };
   } catch (err) {
     // Fallback extract [...] ONLY if raw text actually contains a valid JSON array literal
     const aStart = body.indexOf('[');
@@ -5481,16 +6294,141 @@ function parseCandidates(raw) {
     if (aStart >= 0 && aEnd > aStart) {
       try {
         const sub = JSON.parse(body.slice(aStart, aEnd + 1));
-        if (Array.isArray(sub)) return { ok: true, candidates: sub, parseError: '', rawFormat: 'extracted-array' };
+        if (Array.isArray(sub)) return { ok: true, candidates: sub, parseError: '', rawFormat: 'extracted-array', truncated: false, warning: '' };
       } catch {}
     }
-    return { ok: false, candidates: [], parseError: `候选 JSON 解析失败：${err.message}`, rawFormat: 'invalid' };
+    const isLikelyTruncated = /unterminated|unexpected end|end of json/i.test(String(err.message || '')) || (aStart >= 0 && aEnd < aStart);
+    if (aStart >= 0) {
+      const salvaged = salvageTruncatedJsonArray(body);
+      if (salvaged.length > 0) {
+        return {
+          ok: true,
+          candidates: salvaged,
+          parseError: '',
+          rawFormat: 'salvaged-truncated',
+          truncated: true,
+          warning: `模型输出疑似被截断，已抢救提取前 ${salvaged.length} 条完整候选操作`,
+        };
+      }
+    }
+    const posMatch = String(err.message || '').match(/position\s+(\d+)/i);
+    const errPos = posMatch ? Number(posMatch[1]) : -1;
+    const errorSnippet = errPos >= 0 ? body.slice(Math.max(0, errPos - 60), errPos + 60) : body.slice(-120);
+    return {
+      ok: false,
+      candidates: [],
+      parseError: `候选 JSON 解析失败：${err.message}`,
+      rawFormat: 'invalid',
+      truncated: isLikelyTruncated,
+      errorOffset: errPos,
+      errorSnippet,
+      warning: '',
+    };
   }
 }
 
 function parseOps(text) {
   const res = parseCandidates(text);
   return res.ok ? res.candidates : [];
+}
+
+const PATH_ALIASES = [
+  [/^\/宿主\/(常规技能|技能|技能列表)(\/-)?$/, '/宿主/技能与称号/常规技能'],
+  [/^\/宿主\/色情技能(\/-)?$/, '/宿主/技能与称号/色情技能'],
+  [/^\/宿主\/(称号|称号成就)(\/-)?$/, '/宿主/技能与称号/称号成就'],
+  [/^\/宿主\/(背包|物品)(\/-)?$/, '/系统/商店/背包'],
+  [/^\/宿主\/关系\/人物列表(\/-)?$/, '/宿主/社交/人物列表'],
+];
+
+function normalizeArrayItem(path, value) {
+  if (path === '/宿主/技能与称号/常规技能') {
+    if (typeof value === 'string') return { 名称: value.trim(), 等级: 'Lv.1', 类别: '常规', 描述: '' };
+    if (value && typeof value === 'object') {
+      return {
+        ...value,
+        名称: String(value.名称 || value.技能名 || value.name || value.标题 || '未命名技能'),
+        等级: String(value.等级 || value.level || 'Lv.1'),
+        类别: String(value.类别 || '常规'),
+        描述: String(value.描述 || value.desc || value.说明 || ''),
+      };
+    }
+  }
+  if (path === '/宿主/技能与称号/色情技能') {
+    if (typeof value === 'string') return { 名称: value.trim(), 等级: 'Lv.1', 关联: '', 描述: '' };
+    if (value && typeof value === 'object') {
+      return {
+        ...value,
+        名称: String(value.名称 || value.技能名 || value.name || value.标题 || '未命名技能'),
+        等级: String(value.等级 || value.level || 'Lv.1'),
+        关联: String(value.关联 || ''),
+        描述: String(value.描述 || value.desc || value.说明 || ''),
+      };
+    }
+  }
+  if (path === '/宿主/技能与称号/称号成就') {
+    if (typeof value === 'string') return { 名称: value.trim(), 品质: '常规', 佩戴: false, 来源: '', 效果: '' };
+    if (value && typeof value === 'object') {
+      return {
+        ...value,
+        名称: String(value.名称 || value.name || value.标题 || '未命名称号'),
+        品质: String(value.品质 || '常规'),
+      };
+    }
+  }
+  if (path === '/宿主/社交/人物列表' && value && typeof value === 'object') {
+    return {
+      ...value,
+      人物: String(value.人物 || value.姓名 || value.名字 || value.名称 || value.name || '未命名'),
+      身份: String(value.身份 || value.role || ''),
+    };
+  }
+  if (path === '/系统/线索簿' && value && typeof value === 'object') {
+    return {
+      ...value,
+      标题: String(value.标题 || value.title || value.名称 || '未命名线索'),
+      摘要: String(value.摘要 || value.desc || value.summary || value.描述 || ''),
+      状态: value.状态 || '待探索',
+    };
+  }
+  return value;
+}
+
+function normalizeSidecarOp(raw, currentState = null) {
+  if (!raw || typeof raw !== 'object') return raw;
+  let op = String(raw.op || '').trim();
+  let path = String(raw.path || '').trim();
+  let value = raw.value;
+
+  for (const [re, target] of PATH_ALIASES) {
+    if (re.test(path)) {
+      path = target;
+      break;
+    }
+  }
+  if (path.endsWith('/-')) {
+    const base = path.slice(0, -2);
+    if (!currentState || Array.isArray(getPath(currentState, base))) {
+      path = base;
+    }
+  }
+
+  const isWearableLeaf = /^\/宿主\/衣饰\/(服装|饰品|穿孔|玩具)\/[^/]+$/.test(path);
+  const existingTarget = currentState ? getPath(currentState, path) : undefined;
+  const isPrimitiveVal = value == null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+  if (op === 'add' && isPrimitiveVal && (isWearableLeaf || (existingTarget !== undefined && !Array.isArray(existingTarget) && typeof existingTarget !== 'object'))) {
+    op = 'set';
+  }
+
+  if (op === 'add') {
+    value = normalizeArrayItem(path, value);
+  }
+
+  return {
+    ...raw,
+    op,
+    path,
+    value,
+  };
 }
 
 const BLOCKED_PATHS = [
@@ -5560,14 +6498,27 @@ function validateCandidates(candidates, { minConfidence = 0.65, blockCurrency = 
     }
   }
 
-  for (const raw of list.slice(0, 40)) {
+  for (const item of list.slice(0, 40)) {
+    const raw = normalizeSidecarOp(item, currentState);
     const path = String(raw?.path || '');
     let reason = opRejectionReason(raw, currentState);
     if (!reason && blockCurrency && /^\/(系统|宿主)\/积分$/.test(path)) {
       reason = '货币积分需由系统任务/商店规则结算，侧车候选不得直接改分';
     }
+    if (!reason && currentState && raw.op === 'add') {
+      const targetVal = path.endsWith('/-') ? getPath(currentState, path.slice(0, -2)) : getPath(currentState, path);
+      if (!Array.isArray(targetVal)) {
+        reason = `add 目标不是数组（路径 ${path} 当前为 ${targetVal === undefined ? '未定义' : typeof targetVal}；字符串/数值叶字段请改用 op:"set"）`;
+      }
+    }
+    if (!reason && currentState && raw.op === 'remove') {
+      const targetVal = getPath(currentState, path);
+      if (!Array.isArray(targetVal) && (!targetVal || typeof targetVal !== 'object')) {
+        reason = `remove 目标不支持（路径 ${path} 不是数组或对象）`;
+      }
+    }
     if (reason) {
-      rejected.push({ path, reason, raw });
+      rejected.push({ path, op: raw?.op || '', reason, raw });
       continue;
     }
     const hasConf = raw?.confidence !== undefined && raw?.confidence !== null;
@@ -5599,6 +6550,54 @@ function validateCandidates(candidates, { minConfidence = 0.65, blockCurrency = 
   return { ready, needsReview, rejected };
 }
 
+function buildDiagnosticsRecord({ mode, telemetry, systemPrompt, userPrompt, raw = '', parsed = null, appliedOps = [], needsReview = [], rejected = [], conflict = false, error = '' }) {
+  const status = error
+    ? 'error'
+    : (parsed && !parsed.ok
+      ? 'parse_error'
+      : (conflict
+        ? 'conflict'
+        : (rejected.length && !appliedOps.length && !needsReview.length
+          ? 'rejected'
+          : (parsed?.truncated || rejected.length ? 'partial' : (appliedOps.length || needsReview.length ? 'ok' : 'empty')))));
+  let summary = '';
+  if (error) summary = `请求异常：${error}`;
+  else if (parsed && !parsed.ok) summary = `${parsed.parseError}${parsed.truncated ? '（疑似模型输出达到长度上限截断）' : ''}`;
+  else if (conflict) summary = '并发冲突：补记期间状态已被其他操作改写';
+  else if (parsed?.truncated) summary = `${parsed.warning || '输出被截断已部分抢救'}；应用 ${appliedOps.length} 条，拒绝 ${rejected.length} 条`;
+  else summary = `应用 ${appliedOps.length} 条，待人工确认 ${needsReview.length} 条，拒绝 ${rejected.length} 条`;
+
+  const detailParts = [];
+  if (telemetry?.finishReason) detailParts.push(`finish_reason=${telemetry.finishReason}`);
+  if (telemetry?.maxTokens) detailParts.push(`max_tokens=${telemetry.maxTokens}`);
+  if (parsed?.errorOffset >= 0) detailParts.push(`JSON错误位置=${parsed.errorOffset}，邻近片段=${parsed.errorSnippet || ''}`);
+  if (rejected.length) detailParts.push(`拒绝详情：${rejected.map((r) => `[${r.op || '?'} ${r.path}] ${r.reason}`).join('；')}`);
+
+  return {
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: new Date().toISOString(),
+    kind: mode === 'auto' ? 'sidecar_auto' : 'sidecar_manual',
+    kindLabel: mode === 'auto' ? '自动补记 (C1/C3)' : '手动状态补记',
+    status,
+    route: telemetry?.transport && telemetry.transport !== 'host'
+      ? `${telemetry.transport} · ${telemetry.model || '?'} @ ${telemetry.endpoint || ''}`
+      : `酒馆主 API (${telemetry?.model || 'host-main'})`,
+    httpStatus: telemetry?.httpStatus ?? null,
+    finishReason: telemetry?.finishReason || '',
+    durationMs: telemetry?.durationMs ?? 0,
+    promptChars: telemetry?.promptChars ?? (systemPrompt.length + userPrompt.length),
+    responseChars: telemetry?.responseChars ?? String(raw || '').length,
+    truncated: Boolean(parsed?.truncated),
+    parseError: parsed?.parseError || error || '',
+    appliedOps,
+    needsReviewOps: needsReview,
+    rejectedOps: rejected,
+    request: { systemPrompt, userPrompt },
+    response: { rawText: String(raw || ''), finishReason: telemetry?.finishReason || '', httpStatus: telemetry?.httpStatus ?? null },
+    diagnosis: { summary, detail: detailParts.join('｜') },
+  };
+}
+
 async function runSidecar({
   host,
   store,
@@ -5613,24 +6612,42 @@ async function runSidecar({
   if (host.isGenerating?.()) throw new Error('正文正在生成，稍后再同步');
   const messages = host.messages?.() || [];
   const turn = messages.length;
+  const systemPrompt = '你是严谨的结构化状态抽取器，仅输出 JSON，不续写剧情。';
   const prompt = buildSidecarPrompt(store.state, messages, { mode, turn });
-  const routed = await callRoutedLLM({
-    host,
-    apiSettings: apiSettings || store.state?.系统?.接口设置,
-    taskKind: 'variable',
-    prompt,
-    systemPrompt: '你是严谨的结构化状态抽取器，仅输出 JSON，不续写剧情。',
-    responseLength: 1400,
-    timeout: 90000,
-    signal,
-    fetchImpl,
-  });
+  const effectiveApi = apiSettings || store.state?.系统?.接口设置;
+  const maxVarTokens = Math.min(32768, Math.max(8192, Number(effectiveApi?.变量API?.maxTokens) || 8192));
+  let routed;
+  try {
+    routed = await callRoutedLLM({
+      host,
+      apiSettings: effectiveApi,
+      taskKind: 'variable',
+      prompt,
+      systemPrompt,
+      responseLength: maxVarTokens,
+      timeout: 90000,
+      signal,
+      fetchImpl,
+    });
+  } catch (err) {
+    if (err && typeof err === 'object') {
+      err.diagnostics = buildDiagnosticsRecord({
+        mode,
+        telemetry: null,
+        systemPrompt,
+        userPrompt: prompt,
+        error: String(err.message || err),
+      });
+    }
+    throw err;
+  }
 
   const raw = routed.text;
   const telemetry = routed.telemetry;
   const parsed = parseCandidates(raw);
 
   if (!parsed.ok) {
+    const diagnostics = buildDiagnosticsRecord({ mode, telemetry, systemPrompt, userPrompt: prompt, raw, parsed });
     return {
       applied: 0,
       rejected: [],
@@ -5639,19 +6656,23 @@ async function runSidecar({
       raw,
       empty: false,
       telemetry,
+      diagnostics,
       ops: [],
     };
   }
 
   if (baseRevision != null && Number(store.revision) !== Number(baseRevision)) {
+    const rej = [{ path: '*', reason: '补记期间状态已被其他操作改写，已放弃本次补丁' }];
+    const diagnostics = buildDiagnosticsRecord({ mode, telemetry, systemPrompt, userPrompt: prompt, raw, parsed, rejected: rej, conflict: true });
     return {
       applied: 0,
-      rejected: [{ path: '*', reason: '补记期间状态已被其他操作改写，已放弃本次补丁' }],
+      rejected: rej,
       needsReview: [],
       raw,
       empty: false,
       conflict: true,
       telemetry,
+      diagnostics,
       ops: parsed.candidates,
     };
   }
@@ -5665,30 +6686,50 @@ async function runSidecar({
       ...(key !== undefined ? { key } : {}),
     }));
     if (!applyList.length) {
+      const diagnostics = buildDiagnosticsRecord({ mode, telemetry, systemPrompt, userPrompt: prompt, raw, parsed, needsReview: checked.needsReview, rejected: checked.rejected });
       return {
         applied: 0,
         rejected: checked.rejected,
         needsReview: checked.needsReview,
         raw,
         empty: parsed.candidates.length === 0,
+        warning: parsed.warning || '',
+        truncated: Boolean(parsed.truncated),
         telemetry,
+        diagnostics,
         ops: [],
       };
     }
     const result = store.applyOps(applyList);
+    const allRejected = [...checked.rejected, ...(result.rejected || [])];
+    const diagnostics = buildDiagnosticsRecord({
+      mode,
+      telemetry,
+      systemPrompt,
+      userPrompt: prompt,
+      raw,
+      parsed,
+      appliedOps: result.applied > 0 ? applyList : [],
+      needsReview: checked.needsReview,
+      rejected: allRejected,
+    });
     return {
       ...result,
-      rejected: [...checked.rejected, ...(result.rejected || [])],
+      rejected: allRejected,
       needsReview: checked.needsReview,
       raw,
       empty: false,
+      warning: parsed.warning || '',
+      truncated: Boolean(parsed.truncated),
       telemetry,
+      diagnostics,
       ops: applyList,
     };
   }
 
   const checked = validateOps(parsed.candidates, store.state);
   if (!checked.valid.length) {
+    const diagnostics = buildDiagnosticsRecord({ mode, telemetry, systemPrompt, userPrompt: prompt, raw, parsed, rejected: checked.rejected });
     return {
       applied: 0,
       rejected: checked.rejected,
@@ -5696,21 +6737,34 @@ async function runSidecar({
       raw,
       empty: true,
       telemetry,
+      diagnostics,
       ops: [],
     };
   }
   const result = store.applyOps(checked.valid);
+  const allRejected = [...checked.rejected, ...(result.rejected || [])];
+  const diagnostics = buildDiagnosticsRecord({
+    mode,
+    telemetry,
+    systemPrompt,
+    userPrompt: prompt,
+    raw,
+    parsed,
+    appliedOps: result.applied > 0 ? checked.valid : [],
+    rejected: allRejected,
+  });
   return {
     ...result,
-    rejected: [...checked.rejected, ...(result.rejected || [])],
+    rejected: allRejected,
     needsReview: [],
     raw,
     telemetry,
+    diagnostics,
     ops: checked.valid,
   };
 }
 
-return { buildFactBlock, buildSidecarPrompt, parseCandidates, parseOps, validateOps, validateCandidates, runSidecar };
+return { buildFactBlock, buildSidecarPrompt, parseCandidates, parseOps, normalizeSidecarOp, validateOps, validateCandidates, runSidecar };
 })();
 
 // ---- lib/c2.js ----
@@ -8136,6 +9190,7 @@ const { UI, profileText } = (() => {
 
 
 
+
 function specialRows(special) {
   const s = obj(special);
   const labels = {
@@ -8423,6 +9478,7 @@ function renderC1(state, ui) {
       </label>
       <button class="hq-btn hq-btn-xs" data-action="c1-run" ${busy ? 'disabled' : ''}>立即补记</button>
       <button class="hq-btn hq-btn-xs" data-action="c1-undo">撤销上次</button>
+      <button class="hq-btn hq-btn-xs" data-action="goto-logs">查看请求诊断</button>
     </div>
     <div class="hq-sync-box hq-c1-status"><b>${esc(statusText)}</b><p>${esc(ui?.status?.message || '等待下一条角色回复。')}</p><small>最后运行 ${esc(formatC1Time(c.最后运行))} · ${c.最后处理消息 ? `消息 ${esc(String(c.最后处理消息).slice(0, 22))}` : '尚未处理消息'}</small></div>
   </div>`;
@@ -8585,7 +9641,10 @@ function renderSystem(state, ui) {
       <details class="hq-unrevealed-themes"><summary>未触发 / 休眠路线与动态 DLC 注册（${dormantStandalone.length + (anyBwActive ? 0 : 1)} 项待发现 · ${unregisterDlc.length} 项可扩展）</summary>
         ${(dormantStandalone.length || !anyBwActive) ? `<div class="hq-theme-grid" style="margin-top:7px">${dormantStandalone.map((id) => themeCard(state, id)).join('')}${!anyBwActive ? renderBeastWifeCard(state) : ''}</div>` : ''}
         ${unregisterDlc.length ? `<div class="hq-dlc-bar"><span class="hq-note">动态注册 DLC / 扩展兽妻分支：</span>${unregisterDlc.map((d) => `<button class="hq-btn hq-btn-xs" data-action="dlc-register" data-dlc="${esc(d.id)}">+ ${esc(d.名称)}</button>`).join('')}</div>` : ''}
-      </details>`, `<span class="hq-note">零激活兼容 · 支持侧车/手动动态注册 DLC</span>`)}
+      <div class="hq-wb-expansions">
+        <span class="hq-note">纯玩法扩展（如 ${WORLDBOOK_EXPANSIONS.map((w) => w.prefix).join('、')}）：直接在酒馆「世界书」面板按前缀开关，无需绑定主题线或聊天注入。</span>
+      </div>
+    </details>`, `<span class="hq-note">零激活兼容 · 支持侧车/手动动态注册主题线</span>`)}
     ${section('主线任务', `${taskCard(state.系统?.主线任务)}<div class="hq-c1-controls" style="margin-top:6px"><span class="hq-note">新经济锚点：主线 ${ECONOMY_ANCHORS.mainTask} 积分 · 支线 ${ECONOMY_ANCHORS.sideTask} 积分 · 失败扣 ${ECONOMY_ANCHORS.failPenalty} 积分</span><button class="hq-btn hq-btn-xs" data-action="task-archive-main">归档当前主线</button></div>`)}
     ${section('支线任务', `<div class="hq-list">${(state.系统?.支线任务 || []).map((t, i) => `<div class="hq-list-row"><div><b>${esc(t.编号)} ${esc(t.标题)}</b><small>${esc(t.奖励 || '')}${t.惩罚 ? ` · ${esc(t.惩罚)}` : ''}</small></div><div class="hq-c1-controls"><span>${esc(t.时限 || '')}</span><button class="hq-btn hq-btn-xs" data-action="task-archive-side" data-idx="${i}">归档</button></div></div>`).join('') || '<p class="hq-muted">无</p>'}</div>
       <details class="hq-past-tasks"><summary>过往任务归档（默认折叠 · 共 ${pastTasks.length} 条）</summary>
@@ -8596,6 +9655,37 @@ function renderSystem(state, ui) {
   `;
 }
 
+function renderSavesSection(state, ui) {
+  const curId = ui?.store?.chatId || 'default';
+  const saves = listSavedChats(curId);
+  const rows = saves.map((s) => {
+    const title = s.isSlot ? `备份槽 · ${s.chatId.slice(5)}` : (s.chatId === 'default' ? '默认会话' : `会话 · ${s.chatId}`);
+    const kb = (s.bytes / 1024).toFixed(1);
+    return `<article class="hq-save-card ${s.isCurrent ? 'is-current' : ''}">
+      <div class="hq-save-head">
+        <div>${s.isCurrent ? pill('当前对话', 'ok') : (s.isSlot ? pill('命名备份', 'gold') : pill('会话存档', 'muted'))}<b>${esc(title)}</b></div>
+        <small class="hq-note">${kb} KB${s.savedAt ? ` · ${esc(formatC1Time(s.savedAt))}` : ''}</small>
+      </div>
+      <div class="hq-save-meta">${s.corrupt ? '<span style="color:#ff9dad">JSON 损坏</span>' : `角色：<b>${esc(s.hostName || '未建档（空白）')}</b> · Lv.${esc(s.level)} · 人物 ${esc(s.npcCount)} · 技能 ${esc(s.skillCount)} · r${esc(s.revision)}`}</div>
+      <div class="hq-c1-controls">
+        ${!s.isCurrent && !s.corrupt ? `<button class="hq-btn hq-btn-xs hq-btn-primary" data-action="save-load" data-chat="${esc(s.chatId)}">载入到当前会话</button>` : ''}
+        <button class="hq-btn hq-btn-xs" data-action="save-export" data-chat="${esc(s.chatId)}">查看/导出 JSON</button>
+        ${!s.isCurrent ? `<button class="hq-btn hq-btn-xs hq-btn-danger" data-action="save-delete" data-chat="${esc(s.chatId)}">删除存档</button>` : ''}
+      </div>
+    </article>`;
+  }).join('') || '<p class="hq-muted">当前本地浏览器尚未保存任何会话存档。</p>';
+
+  return section('多会话存档列表与备份管理', `<div class="hq-save-mgr">
+    <p class="hq-note">每个酒馆对话 ID（当前：<code>${esc(curId)}</code>）均在本地拥有独立隔离的插件存档；API 设置会在不同新对话间自动延续。</p>
+    <div class="hq-gen-custom"><input data-field="save-slot-name" placeholder="输入备份名称，如 Elin开局前" value="${esc(ui?.saveSlotName || '')}"><button class="hq-btn hq-btn-xs hq-btn-primary" data-action="save-create-slot">另存当前为备份</button></div>
+    <div class="hq-save-list">${rows}</div>
+    <details class="hq-unrevealed-themes"><summary>从外部 JSON 导入覆盖当前会话存档</summary>
+      <label class="hq-field" style="margin-top:6px"><span>粘贴导出过的 JSON 存档文本</span><textarea data-field="save-import-text" rows="3" placeholder='{"state":{"宿主":...}}'>${esc(ui?.saveImportText || '')}</textarea></label>
+      <div class="hq-c1-controls"><button class="hq-btn hq-btn-xs hq-btn-primary" data-action="save-import-json">解析并导入当前对话</button></div>
+    </details>
+  </div>`, `<span class="hq-note">共 ${saves.length} 份存档</span>`);
+}
+
 function renderSettings(state, ui) {
   const cheat = Boolean(state.系统?.作弊模式);
   const autoInject = Boolean(state.系统?.自动注入物品事实);
@@ -8603,25 +9693,63 @@ function renderSettings(state, ui) {
   const mode = apiCfg.模式 || 'follow_main';
   const varApi = obj(apiCfg.变量API);
   const genApi = obj(apiCfg.生成API);
-  const modeOptions = [
-    ['follow_main', '跟随酒馆主 API'],
-    ['shared_custom', '变量与生成共用自定义 API'],
-    ['separate', '变量运算 / 商品生成各自独立 API'],
-  ];
-  const apiFields = (prefix, label, cfg, disabled) => {
+  const varSource = ui?.api_var_source ?? varApi.source ?? ((mode === 'shared_custom' || mode === 'separate') ? 'custom' : 'follow_main');
+  const genSource = ui?.api_gen_source ?? genApi.source ?? (mode === 'separate' ? 'custom' : (mode === 'shared_custom' ? 'same_as_var' : 'follow_main'));
+  const stProfiles = listHostConnectionProfiles(ui?.host);
+
+  const apiFields = (prefix, label, cfg, sourceVal) => {
     const kind = prefix === 'var' ? 'variable' : 'generation';
     const testNote = ui?.apiTestStatus?.[kind] || '';
-    return `<div class="hq-api-card ${disabled ? 'is-disabled' : ''}">
-      <div class="hq-api-head"><b>${esc(label)}</b>${pill(cfg.presetMode === 'custom' ? `预设：${cfg.presetName || '自定义'}` : '预设：跟随酒馆主预设', cfg.presetMode === 'custom' ? 'ok' : 'muted')}</div>
-      <div class="hq-form-grid">
-        <label>Endpoint / URL<input data-field="api-${prefix}-url" placeholder="https://api.example.com/v1" value="${esc(ui[`api_${prefix}_url`] ?? cfg.url ?? '')}" ${disabled ? 'disabled' : ''}></label>
-        <label>Model<input data-field="api-${prefix}-model" placeholder="例：gemini-2.5-flash / deepseek-chat" value="${esc(ui[`api_${prefix}_model`] ?? cfg.model ?? '')}" ${disabled ? 'disabled' : ''}></label>
-        <label>API Key（仅存本地）<input type="password" data-field="api-${prefix}-key" placeholder="留空表示不修改或使用主 API" value="${esc(ui[`api_${prefix}_key`] ?? cfg.key ?? '')}" ${disabled ? 'disabled' : ''}></label>
-        <label>预设选用<select data-field="api-${prefix}-presetMode"><option value="follow_main" ${(ui[`api_${prefix}_presetMode`] ?? cfg.presetMode) !== 'custom' ? 'selected' : ''}>跟随主 API 预设</option><option value="custom" ${(ui[`api_${prefix}_presetMode`] ?? cfg.presetMode) === 'custom' ? 'selected' : ''}>独立指定预设</option></select></label>
-      </div>
-      <label class="hq-field"><span>独立预设名称 / 参数标签</span><input data-field="api-${prefix}-presetName" placeholder="例：紧凑 JSON 补记预设 / 高文采长描预设" value="${esc(ui[`api_${prefix}_presetName`] ?? cfg.presetName ?? '')}"></label>
+    const isCustom = sourceVal === 'custom';
+    const provider = ui?.[`api_${prefix}_provider`] ?? cfg.provider ?? 'openai';
+    const region = ui?.[`api_${prefix}_vertexRegion`] ?? cfg.vertexRegion ?? 'global';
+    const stProfileId = ui?.[`api_${prefix}_stProfileId`] ?? cfg.stProfileId ?? '';
+    const maxTokens = ui?.[`api_${prefix}_maxTokens`] ?? cfg.maxTokens ?? 8192;
+    const saJson = ui?.[`api_${prefix}_vertexSaJson`] ?? cfg.vertexServiceAccountJson ?? '';
+    const presetMode = ui?.[`api_${prefix}_presetMode`] ?? cfg.presetMode ?? 'follow_main';
+    const sourceBadge = sourceVal === 'follow_main'
+      ? pill('跟随主 API', 'muted')
+      : (sourceVal === 'same_as_var' ? pill('复用变量副 API', 'gold') : pill(`独立副 API · ${provider === 'vertex_sa' ? 'Vertex SA' : (provider === 'st_profile' ? '酒馆连接' : 'OpenAI')}`, 'ok'));
+
+    let providerInputs = '';
+    if (isCustom && provider === 'vertex_sa') {
+      providerInputs = `
+        <div class="hq-form-grid">
+          <label>区域 Region<input data-field="api-${prefix}-vertexRegion" placeholder="global / us-central1 / asia-northeast1" value="${esc(region)}"></label>
+          <label>Model 名称<input data-field="api-${prefix}-model" placeholder="例：gemini-2.5-flash" value="${esc(ui?.[`api_${prefix}_model`] ?? cfg.model ?? '')}"></label>
+          <label>自定义反代地址（可选，留空直连）<input data-field="api-${prefix}-url" placeholder="留空直连 googleapis；遇跨域填反代基址" value="${esc(ui?.[`api_${prefix}_url`] ?? cfg.url ?? '')}"></label>
+          <label>预设选用<select data-field="api-${prefix}-presetMode"><option value="follow_main" ${presetMode !== 'custom' ? 'selected' : ''}>跟随主 API 预设</option><option value="custom" ${presetMode === 'custom' ? 'selected' : ''}>独立指定预设</option></select></label>
+        </div>
+        <label class="hq-field"><span>Google Service Account JSON 密钥内容（本地存储，RS256 换取 Token）</span><textarea data-field="api-${prefix}-vertexSaJson" rows="3" placeholder='{"type":"service_account","project_id":"...","private_key":"-----BEGIN PRIVATE KEY-----...","client_email":"..."}'>${esc(saJson)}</textarea></label>
+        <p class="hq-note">提示：若手机端直连 googleapis 报 CORS 跨域，请在酒馆 Connection Manager 配好 Vertex SA 后将上方渠道切为“酒馆已保存连接配置”，或填写个人反代地址。</p>`;
+    } else if (isCustom && provider === 'st_profile') {
+      providerInputs = `
+        <div class="hq-form-grid">
+          <label>选择酒馆已保存连接配置<select data-field="api-${prefix}-stProfileSelect"><option value="">-- 从酒馆读取 (${stProfiles.length} 个) --</option>${stProfiles.map((p) => `<option value="${esc(p.id)}" ${stProfileId === p.id ? 'selected' : ''}>${esc(p.name)}${p.model ? ` (${esc(p.model)})` : ''}</option>`).join('')}</select></label>
+          <label>或手填 Profile ID / 名称<input data-field="api-${prefix}-stProfileId" placeholder="与 Connection Profile 一致" value="${esc(stProfileId)}"></label>
+          <label>预设选用<select data-field="api-${prefix}-presetMode"><option value="follow_main" ${presetMode !== 'custom' ? 'selected' : ''}>跟随主 API 预设</option><option value="custom" ${presetMode === 'custom' ? 'selected' : ''}>独立指定预设</option></select></label>
+        </div>
+        <p class="hq-note">直接调用酒馆后端 ConnectionManagerRequestService（可完美复用你在酒馆里配置好的谷歌 Vertex AI Service Account / Claude / 反代，无手机跨域问题）。</p>`;
+    } else {
+      providerInputs = `
+        <div class="hq-form-grid">
+          <label>Endpoint / URL<input data-field="api-${prefix}-url" placeholder="https://api.example.com/v1" value="${esc(ui?.[`api_${prefix}_url`] ?? cfg.url ?? '')}" ${!isCustom ? 'disabled' : ''}></label>
+          <label>Model<input data-field="api-${prefix}-model" placeholder="例：gemini-2.5-flash / deepseek-chat" value="${esc(ui?.[`api_${prefix}_model`] ?? cfg.model ?? '')}" ${!isCustom ? 'disabled' : ''}></label>
+          <label>API Key（仅存本地）<input type="password" data-field="api-${prefix}-key" placeholder="留空表示不修改或使用主 API" value="${esc(ui?.[`api_${prefix}_key`] ?? cfg.key ?? '')}" ${!isCustom ? 'disabled' : ''}></label>
+          <label>预设选用<select data-field="api-${prefix}-presetMode"><option value="follow_main" ${presetMode !== 'custom' ? 'selected' : ''}>跟随主 API 预设</option><option value="custom" ${presetMode === 'custom' ? 'selected' : ''}>独立指定预设</option></select></label>
+        </div>`;
+    }
+
+    return `<div class="hq-api-card ${!isCustom ? 'is-disabled' : ''}">
+      <div class="hq-api-head"><b>${esc(label)}</b>${sourceBadge}</div>
+      ${isCustom ? `<div class="hq-form-grid" style="margin:4px 0">
+        <label>渠道类型<select data-field="api-${prefix}-provider"><option value="openai" ${provider === 'openai' ? 'selected' : ''}>OpenAI 兼容接口 (URL + Key)</option><option value="vertex_sa" ${provider === 'vertex_sa' ? 'selected' : ''}>Google Vertex AI (Service Account)</option><option value="st_profile" ${provider === 'st_profile' ? 'selected' : ''}>酒馆已保存连接配置 (免跨域推荐)</option></select></label>
+        <label>最大输出 Tokens（防截断）<div class="hq-c1-controls" style="flex-wrap:nowrap"><input data-field="api-${prefix}-maxTokens" type="number" min="256" max="32768" step="256" value="${esc(maxTokens)}" style="width:82px">${[8192, 16384, 32768].map((tk) => `<button type="button" class="hq-btn hq-btn-xs ${Number(maxTokens) === tk ? 'hq-btn-primary' : ''}" data-action="api-max-tokens" data-prefix="${prefix}" data-tokens="${tk}">${tk >= 1024 ? `${tk / 1024}k` : tk}</button>`).join('')}</div></label>
+      </div>` : `<div class="hq-c1-controls" style="margin:4px 0"><label class="hq-c1-cool">最大输出 Tokens <input data-field="api-${prefix}-maxTokens" type="number" min="256" max="32768" step="256" value="${esc(maxTokens)}" style="width:82px"></label>${[8192, 16384, 32768].map((tk) => `<button type="button" class="hq-btn hq-btn-xs ${Number(maxTokens) === tk ? 'hq-btn-primary' : ''}" data-action="api-max-tokens" data-prefix="${prefix}" data-tokens="${tk}">${tk / 1024}k</button>`).join('')}</div>`}
+      ${providerInputs}
+      <label class="hq-field"><span>独立预设名称 / 参数标签</span><input data-field="api-${prefix}-presetName" placeholder="例：紧凑 JSON 补记预设 / 高文采长描预设" value="${esc(ui?.[`api_${prefix}_presetName`] ?? cfg.presetName ?? '')}"></label>
       <div class="hq-c1-controls">
-        <button class="hq-btn hq-btn-xs" data-action="settings-test-api" data-kind="${kind}">测试当前端点连接</button>
+        <button class="hq-btn hq-btn-xs" data-action="settings-test-api" data-kind="${kind}">测试当前渠道连接</button>
         ${testNote ? `<span class="hq-note">${esc(testNote)}</span>` : ''}
       </div>
     </div>`;
@@ -8646,7 +9774,28 @@ function renderSettings(state, ui) {
   const eroticLocked = world.色情值锁定 !== false;
   const termMode = normalizeTerminalMode(state.系统?.投影模式);
   const termDesc = state.系统?.投影自定义描述 || '';
+  const topOffsetPref = ui?.getTopOffsetSetting?.() ?? 'auto';
+  const effectiveTopPx = ui?.computeTopClearance?.() ?? 0;
   return `
+    ${section('手机端界面与安全留空适配', `<div class="hq-mobile-ui-box">
+      <p class="hq-note">如顶部被手机挖孔/灵动岛遮挡，或需要把悬浮球复位到默认位置，可在此调整。悬浮球也支持直接按住拖动；每个输入框顶部有实时防遮挡栏与 ⤢ 放大窗。</p>
+      <div class="hq-c1-controls">
+        ${[['auto', '自动检测'], ['0', '0px'], ['48', '48px'], ['64', '64px'], ['84', '84px']].map(([val, lbl]) => `<button class="hq-btn hq-btn-xs ${String(topOffsetPref) === val ? 'hq-btn-primary' : ''}" data-action="ui-top-preset" data-offset="${esc(val)}">${lbl}</button>`).join('')}
+        <label class="hq-c1-cool">自定义(px) <input data-field="ui-top-offset" type="number" min="0" max="160" placeholder="auto" value="${topOffsetPref === 'auto' ? '' : esc(topOffsetPref)}" style="width:62px"></label>
+      </div>
+      <div class="hq-c1-controls" style="margin-top:6px">
+        <button class="hq-btn hq-btn-xs" data-action="reset-launcher-pos">重置悬浮球位置</button>
+        <button class="hq-btn hq-btn-xs" data-action="goto-logs">打开 API 请求与诊断日志</button>
+      </div>
+    </div>`, `<span class="hq-note">当前顶部留空 ${effectiveTopPx}px</span>`)}
+    ${section('存档重置与演示数据', `<div class="hq-cheat-box">
+      <div><b>新对话建议从空白档开始，再通过开局向导或正文同步状态</b><p class="hq-note">点击“清空为空白档”将弹出二次确认弹窗（自动保留你的 API 配置）；“载入演示档案”仅用于视觉预览调试。</p></div>
+      <div class="hq-c1-controls">
+        <button class="hq-btn hq-btn-xs hq-btn-danger" data-action="store-reset-blank">清空为空白档</button>
+        <button class="hq-btn hq-btn-xs" data-action="store-load-demo">载入演示档案</button>
+      </div>
+    </div>`, `<span class="hq-note">${state.宿主?.姓名 ? `当前：${esc(state.宿主.姓名)}` : '当前：空白初始档'}</span>`)}
+    ${renderSavesSection(state, ui)}
     ${section('世界观开关与世界色情值（§1）', `<div class="hq-world-ctrl-box">
       <div class="hq-sub-label">幻想世界观模式</div>
       <div class="hq-segmented">${FANTASY_MODES.map((fm) => `<button class="${fMode === fm.id ? 'active' : ''}" data-action="world-fantasy-mode" data-mode="${esc(fm.id)}" title="${esc(fm.desc)}">${esc(fm.id)}</button>`).join('')}</div>
@@ -8678,13 +9827,16 @@ function renderSettings(state, ui) {
       </div>
     </div>`, `<span class="hq-note">${esc(curPerson)} · ${esc(NARRATIVE_LENGTH_PRESETS.find((x) => x.id === curLength)?.label || curLength)}</span>`)}
     ${section('当前角色卡协作模式', `<p class="hq-note">${esc(cpDesc)}</p>`, `${pill(cp.label || cp.mode, cpTone)}${cp.version ? ` <span class="hq-note">v${esc(cp.version)}</span>` : ''}`)}
-    ${section('API 与预设路由设置', `<p class="hq-note">支持「变量运算（C1/补记）」与「商品/长描述生成」共用酒馆主 API、共用自定义 API，或拆分为两套独立 API；各自预设也可独立指定或跟随主设定。</p>
-      <div class="hq-segmented">${modeOptions.map(([k, lbl]) => `<button class="${mode === k ? 'active' : ''}" data-action="settings-api-mode" data-mode="${k}">${lbl}</button>`).join('')}</div>
-      <div class="hq-api-grid">
-        ${apiFields('var', '变量运算 API（C1 / 状态补记）', varApi, mode === 'follow_main')}
-        ${mode === 'separate' ? apiFields('gen', '商品与描述生成 API（长文扩写）', genApi, false) : `<p class="hq-note">${mode === 'follow_main' ? '当前全部走酒馆当前主 API（generateRaw），预设可下方单独微调或一并跟随。' : '当前商品与描述生成将与上方「变量运算 API」共用同一端点与密钥。'}</p>`}
+    ${section('API 与独立路由设置（主/副 API 可按任务分选）', `<p class="hq-note">现在可分别为「变量运算（C1/状态补记）」与「商品/长描述生成」单独指定走酒馆主 API 还是独立副 API，并支持 Vertex AI Service Account 或酒馆连接配置；默认输出上限 8192–32768 tokens。</p>
+      <div class="hq-route-bars">
+        <div class="hq-route-bar"><span>变量运算路由</span><div class="hq-segmented">${[['follow_main', '跟随主 API'], ['custom', '使用副 API']].map(([sv, sl]) => `<button class="${varSource === sv ? 'active' : ''}" data-action="api-source" data-prefix="var" data-source="${sv}">${sl}</button>`).join('')}</div></div>
+        <div class="hq-route-bar"><span>物品与描述路由</span><div class="hq-segmented">${[['follow_main', '跟随主 API'], ['same_as_var', '复用变量副 API'], ['custom', '使用独立副 API']].map(([sv, sl]) => `<button class="${genSource === sv ? 'active' : ''}" data-action="api-source" data-prefix="gen" data-source="${sv}">${sl}</button>`).join('')}</div></div>
       </div>
-      <div class="hq-c1-controls" style="margin-top:8px"><button class="hq-btn hq-btn-xs hq-btn-primary" data-action="settings-save-api">保存 API 与预设配置</button></div>`, `<span class="hq-note">${esc(modeOptions.find((x) => x[0] === mode)?.[1] || mode)}</span>`)}
+      <div class="hq-api-grid">
+        ${apiFields('var', '变量运算 API（C1 / 状态补记）', varApi, varSource)}
+        ${genSource === 'custom' ? apiFields('gen', '商品与描述生成 API（长文扩写）', genApi, genSource) : `<p class="hq-note">${genSource === 'follow_main' ? '商品与长描述生成当前直接走酒馆主 API（可在变量继续用副 API 的同时单独让生成走主 API）。' : '商品与长描述生成当前复用上方变量运算副 API 配置。'}</p>`}
+      </div>
+      <div class="hq-c1-controls" style="margin-top:8px"><button class="hq-btn hq-btn-xs hq-btn-primary" data-action="settings-save-api">保存 API 与预设配置（跨会话通用）</button></div>`, `<span class="hq-note">变量:${varSource === 'custom' ? '副' : '主'} · 生成:${genSource === 'follow_main' ? '主' : (genSource === 'same_as_var' ? '复' : '副')}</span>`)}
     ${section('后台自动注入控制（默认零注入）', `<div class="hq-cheat-box ${autoInject ? 'is-on' : ''}">
       <div><b>${autoInject ? '已开启后台自动注入物品事实' : '默认关闭（零后台全量注入）'}</b><p class="hq-note">推荐保持关闭，通过顶部【指令舱】按需选择并合并发送操作回执、行动意图与人物/物品事实。</p></div>
       <button class="hq-btn hq-btn-xs ${autoInject ? 'hq-btn-primary' : ''}" data-action="toggle-auto-inject">${autoInject ? '关闭自动注入' : '允许自动注入'}</button>
@@ -8755,11 +9907,49 @@ function equipmentArchive(state) {
   return [...map.values()];
 }
 
-function renderRecords(state) {
+function renderRequestLogsSection(ui) {
+  const logs = arr(ui?.requestLogs);
+  const statusMap = {
+    ok: ['成功', 'ok'],
+    empty: ['无变化', 'muted'],
+    partial: ['部分应用', 'gold'],
+    rejected: ['全部拒绝', 'rose'],
+    parse_error: ['解析失败', 'rose'],
+    conflict: ['并发冲突', 'rose'],
+    error: ['请求报错', 'rose'],
+  };
+  const cards = logs.map((log) => {
+    const [lbl, tone] = statusMap[log.status] || [log.status || '完成', 'muted'];
+    const expanded = ui?.expandedLogId === log.id;
+    return `<article class="hq-log-card">
+      <div class="hq-log-head">
+        <div>${pill(lbl, tone)}<b>${esc(log.kindLabel || log.kind)}</b><small>${esc(formatC1Time(log.timestamp))}</small></div>
+        <div class="hq-c1-controls">
+          <small class="hq-note">${esc(log.durationMs || 0)}ms · ${esc(log.promptChars || 0)}/${esc(log.responseChars || 0)}字</small>
+          <button class="hq-btn hq-btn-xs" data-action="log-toggle" data-id="${esc(log.id)}">${expanded ? '收起' : '展开详情'}</button>
+        </div>
+      </div>
+      <p class="hq-note" style="margin:3px 0">${esc(log.diagnosis?.summary || '')}</p>
+      ${expanded ? `<div class="hq-log-detail">
+        <div class="hq-log-meta">路由：${esc(log.route || '未知')}${log.httpStatus ? ` · HTTP ${esc(log.httpStatus)}` : ''}${log.finishReason ? ` · finish=${esc(log.finishReason)}` : ''}</div>
+        ${log.diagnosis?.detail ? `<div class="hq-diag-box">${esc(log.diagnosis.detail)}</div>` : ''}
+        ${arr(log.rejectedOps).length ? `<div class="hq-log-sub"><b>被拒绝操作（${log.rejectedOps.length}）</b><ul>${log.rejectedOps.map((r) => `<li><code>${esc(r.op || '?')} ${esc(r.path || '*')}</code>：${esc(r.reason || '未知')}</li>`).join('')}</ul></div>` : ''}
+        ${arr(log.appliedOps).length ? `<div class="hq-log-sub"><b>已写入操作（${log.appliedOps.length}）</b><ul>${log.appliedOps.map((o) => `<li><code>${esc(o.op)} ${esc(o.path)}</code> ← ${esc(typeof o.value === 'object' ? JSON.stringify(o.value) : o.value)}</li>`).join('')}</ul></div>` : ''}
+        <details open><summary>上传给模型的完整请求（${esc((log.request?.systemPrompt?.length || 0) + (log.request?.userPrompt?.length || 0))} 字）</summary><pre class="hq-log-pre">${esc([log.request?.systemPrompt ? `[System]\n${log.request.systemPrompt}` : '', `[User]\n${log.request?.userPrompt || ''}`].filter(Boolean).join('\n\n'))}</pre></details>
+        <details open><summary>模型返回原始内容（${esc(log.response?.rawText?.length || 0)} 字）</summary><pre class="hq-log-pre">${esc(log.response?.rawText || '(空返回)')}</pre></details>
+        <div class="hq-c1-controls"><button class="hq-btn hq-btn-xs" data-action="log-copy" data-id="${esc(log.id)}">复制本次诊断报告</button></div>
+      </div>` : ''}
+    </article>`;
+  }).join('') || '<p class="hq-muted">暂无请求记录；执行一次【状态补记】【API测试】或【AI生成商品】后，这里会完整保留发送内容、返回原文和报错诊断。</p>';
+  return section('API 请求与状态补记诊断日志', `<div id="hq-request-logs" class="hq-log-list">${cards}</div>`, `<button class="hq-btn hq-btn-xs" data-action="log-clear" ${logs.length ? '' : 'disabled'}>清空日志</button><span class="hq-note">最近 ${logs.length} / 15 次</span>`);
+}
+
+function renderRecords(state, ui) {
   const r = state.系统?.记录 || {};
   const timeline = r.改造时间线 || [];
   const equipment = equipmentArchive(state);
   return `
+    ${renderRequestLogsSection(ui)}
     ${section('改造时间线', `<div class="hq-timeline">${timeline.map((t) => `<article class="hq-timeline-item"><div class="hq-timeline-dot"></div><div class="hq-timeline-body"><div class="hq-timeline-head"><b>${esc(t.部位 || '未记')}</b><span>${esc(t.时间 || '')}</span></div><p>${esc(t.改造 || '')}</p><div class="hq-pill-row">${pill(t.阶段 || '阶段未记', 'muted')}${pill(t.来源 || '来源未记', 'muted')}${pill(t.状态 || '未记', 'ok')}${(t.标签 || []).map((x) => pill(x, 'violet')).join('')}</div><small>${esc(t.备注 || '')}</small></div></article>`).join('') || '<p class="hq-muted">还没有改造记录。</p>'}</div>`, `<span class="hq-note">只追加 · ${timeline.length} 条</span>`)}
     ${section('装备档案', `<div class="hq-equip-list">${equipment.map((e) => `<article class="hq-equip"><div class="hq-shop-head"><b>${esc(e.名称)}</b><span>${esc(e.状态 || '未记')}</span></div><small>${esc(e.来源 || '')} · 按名称去重</small><div class="hq-special">${specialRows(e.特殊)}</div><p class="hq-note">${esc(e.备注 || '')}</p></article>`).join('') || '<p class="hq-muted">没有需要单独记录的特殊装备。</p>'}</div><p class="hq-note">特殊 = 计数/上限/来源、任务进度/节数、绑定/唯一编号、档位/电量、持久身体效果；普通商品只留在背包。</p>`, `<span class="hq-note">只记录可追踪特殊状态 · ${equipment.length} 件</span>`)}
     ${section('计数', `<div class="hq-list">${(r.计数 || []).map((c) => `<div class="hq-list-row"><span>${esc(c.名称)}</span><b>${esc(c.当前 ?? 0)}${c.上限 ? ` / ${esc(c.上限)}` : ''}</b></div>`).join('') || '<p class="hq-muted">无</p>'}</div>`)}
@@ -8793,11 +9983,11 @@ function renderWizard(state, ui) {
         ${WIZARD_PRESETS.map((pr) => `<button type="button" class="hq-btn hq-btn-xs ${activePresetId === pr.id ? 'hq-btn-primary' : ''}" data-action="wizard-preset" data-preset="${esc(pr.id)}">${esc(pr.label)}<small>·${esc(pr.group)}</small></button>`).join('')}
       </div>
       <div class="hq-form-grid">
-        <label>姓名<input name="name" data-wfield="name" value="${esc(val('name', h.姓名 || '林晚'))}" maxlength="24"></label>
+        <label>姓名<input name="name" data-wfield="name" placeholder="例：Elin / 林晚" value="${esc(val('name', h.姓名 || ''))}" maxlength="24"></label>
         <label>性别<select name="sex" data-wfield="sex">${['女', '男', '双性', '其他'].map((sx) => `<option ${val('sex', h.性别 || '女') === sx ? 'selected' : ''}>${sx}</option>`).join('')}</select></label>
-        <label>年龄<input name="age" data-wfield="age" type="number" min="18" max="999" value="${esc(val('age', h.年龄 || 26))}"></label>
+        <label>年龄<input name="age" data-wfield="age" type="number" min="18" max="999" value="${esc(val('age', h.年龄 || 20))}"></label>
         <label>种族<input name="race" data-wfield="race" value="${esc(val('race', h.种族 || '人类'))}" maxlength="30"></label>
-        <label>表职业/身份<input name="surfaceJob" data-wfield="surfaceJob" value="${esc(val('surfaceJob', h.身份 || '广告公司文案'))}" maxlength="40"></label>
+        <label>表职业/身份<input name="surfaceJob" data-wfield="surfaceJob" placeholder="例：白银圣堂见习女骑士" value="${esc(val('surfaceJob', h.身份 || ''))}" maxlength="40"></label>
         <label>里身份/暗面<input name="hiddenJob" data-wfield="hiddenJob" value="${esc(val('hiddenJob', '尚无里身份'))}" maxlength="40"></label>
         <label>身高 (cm)<input name="height" data-wfield="height" type="number" min="120" max="240" value="${esc(val('height', d.基础?.身高 || d.身高 || 168))}"></label>
         <label>体重 (kg)<input name="weight" data-wfield="weight" type="number" min="30" max="200" value="${esc(val('weight', d.基础?.体重 || d.体重 || 51))}"></label>
@@ -8824,9 +10014,45 @@ function renderWizard(state, ui) {
   </div>`;
 }
 
+function renderConfirmModal(ui) {
+  const cfg = ui?.confirmModal;
+  if (!cfg) return '';
+  return `<div class="hq-modal-backdrop" data-action="confirm-cancel">
+    <div class="hq-modal hq-modal-sm" role="dialog" aria-modal="true" aria-label="${esc(cfg.title || '确认操作')}">
+      <div class="hq-modal-head"><div><span class="hq-eyebrow">CONFIRMATION</span><h2>${esc(cfg.title || '确认操作')}</h2></div><button class="hq-icon-btn" data-action="confirm-cancel" aria-label="关闭">×</button></div>
+      <p class="hq-prose">${esc(cfg.message || '请确认是否继续该操作？')}</p>
+      <div class="hq-modal-actions">
+        <button class="hq-btn" data-action="confirm-cancel">取消</button>
+        <button class="hq-btn ${cfg.danger ? 'hq-btn-danger' : 'hq-btn-primary'}" data-action="confirm-ok">${esc(cfg.confirmLabel || '确认执行')}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderExpandEditorModal(ui) {
+  const ed = ui?.expandModal;
+  if (!ed) return '';
+  const text = String(ed.value || '');
+  return `<div class="hq-modal-backdrop hq-expand-backdrop" data-action="expand-close">
+    <div class="hq-modal hq-expand-modal" role="dialog" aria-modal="true" aria-label="${esc(ed.label || '放大输入编辑')}">
+      <div class="hq-modal-head"><div><span class="hq-eyebrow">MOBILE LARGE EDITOR</span><h2>${esc(ed.label || '放大编辑')}</h2></div><button class="hq-icon-btn" data-action="expand-close" aria-label="关闭">×</button></div>
+      <p class="hq-note">窗口已固定在屏幕上半区避开输入法，底部留有调整条可拖大高度；编辑完点「确认写入」。</p>
+      <textarea class="hq-expand-textarea hq-no-wrap" data-field="expand-editor-text" rows="7" placeholder="在此清晰输入或查看完整内容…">${esc(text)}</textarea>
+      <div class="hq-c1-controls" style="justify-content:space-between;margin-top:6px">
+        <small class="hq-note" data-role="expand-char-count">${text.length} 字符</small>
+        <div class="hq-c1-controls">
+          <button class="hq-btn" data-action="expand-close">取消</button>
+          <button class="hq-btn hq-btn-primary" data-action="expand-apply">确认写入</button>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderSync(state, status, ui) {
   const cands = arr(ui?.pendingCandidates);
   const tel = ui?.lastTelemetry;
+  const latestLog = arr(ui?.requestLogs)[0];
   const candHtml = cands.length
     ? `<div class="hq-cand-list">${cands.map((c, idx) => `<div class="hq-cand-item">
         <div class="hq-deck-item-head">${pill(`待核实 · 置信 ${(Number(c.confidence) || 0).toFixed(2)}`, 'rose')}<b>${esc(c.path)}</b></div>
@@ -8838,11 +10064,22 @@ function renderSync(state, status, ui) {
         </div>
       </div>`).join('')}</div>`
     : '';
+  const diagHtml = latestLog && (latestLog.kind === 'sidecar_manual' || latestLog.kind === 'sidecar_auto')
+    ? `<div class="hq-diag-box">
+        <b>最近请求诊断：</b>${esc(latestLog.diagnosis?.summary || '')}
+        ${latestLog.diagnosis?.detail ? `<br><small>${esc(latestLog.diagnosis.detail)}</small>` : ''}
+        <div class="hq-c1-controls" style="margin-top:5px">
+          <button class="hq-btn hq-btn-xs" data-action="goto-logs">查看上传请求与返回原文</button>
+          <button class="hq-btn hq-btn-xs" data-action="log-copy" data-id="${esc(latestLog.id)}">复制诊断报告</button>
+        </div>
+      </div>`
+    : `<div class="hq-c1-controls" style="margin-bottom:6px"><button class="hq-btn hq-btn-xs" data-action="goto-logs">查看请求与报错日志</button></div>`;
   return `<div class="hq-modal-backdrop" data-action="close-sync">
     <div class="hq-modal hq-modal-sm" role="dialog" aria-modal="true" aria-label="AI 补记状态">
       <div class="hq-modal-head"><div><span class="hq-eyebrow">SIDE CAR / CANDIDATE</span><h2>AI 补记状态</h2></div><button class="hq-icon-btn" data-action="close-sync" aria-label="关闭">×</button></div>
       <p class="hq-prose">读取最近 6 层对话与当前状态抽取语义候选；高置信自动提交，低置信或缺少依据的候选在此留待确认，绝不静默误写。</p>
       <div class="hq-sync-box"><b>${esc(status?.phase || '待命')}</b><p>${esc(status?.message || '手动触发，最多 40 条操作。')}</p>${tel ? `<small>${esc(tel.transport)} · ${esc(tel.model)} · ${esc(tel.durationMs)}ms · 字符 ${esc(tel.promptChars)}+${esc(tel.responseChars)}</small>` : ''}</div>
+      ${diagHtml}
       ${candHtml}
       <div class="hq-modal-actions"><button class="hq-btn" data-action="close-sync">关闭</button><button class="hq-btn hq-btn-primary" data-action="sync-run" ${status?.busy ? 'disabled' : ''}>${status?.busy ? '读取中…' : '开始补记'}</button></div>
     </div>
@@ -9106,17 +10343,386 @@ class UI {
     this.newSkillName = '';
     this.newSkillLevel = 'Lv.1 初窥';
     this.newSkillDesc = '';
+    this.requestLogs = [];
+    this.expandedLogId = null;
+    this.confirmModal = null;
+    this.expandModal = null;
+    this.saveSlotName = '';
+    this.saveImportText = '';
+    this._imeTarget = null;
+    this._imeBlurTimer = null;
+    this._onVvResize = null;
+    this._lastRenderedTab = null;
+    this._lastRenderedModal = null;
+    this._suppressLauncherClickUntil = 0;
+    this._onResize = null;
     this.root = null;
     this.off = null;
+  }
+
+  getTopOffsetSetting() {
+    try {
+      const raw = localStorage.getItem('hq_ui_top_offset');
+      if (!raw || raw === 'auto') return 'auto';
+      const n = Number(raw);
+      return Number.isFinite(n) ? Math.max(0, Math.min(160, Math.round(n))) : 'auto';
+    } catch {
+      return 'auto';
+    }
+  }
+
+  computeTopClearance() {
+    const pref = this.getTopOffsetSetting();
+    if (typeof pref === 'number') return pref;
+    let barBottom = 0;
+    try {
+      const selectors = ['#top-bar', '#top-settings-holder', '#top-bar-wrapper', '.top-bar'];
+      for (const sel of selectors) {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect && rect.height > 8 && rect.top <= 40 && rect.bottom > barBottom && rect.bottom <= 140) {
+          barBottom = Math.round(rect.bottom);
+        }
+      }
+    } catch {}
+    const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 768;
+    return isNarrow ? Math.max(barBottom, 48) : barBottom;
+  }
+
+  applyLayoutInsets() {
+    if (!this.root) return;
+    const topPx = this.computeTopClearance();
+    this.root.style.setProperty('--hq-top-offset', `${topPx}px`);
+    this.restoreLauncherPos();
+  }
+
+  clampLauncherPos(left, top) {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+    const btnSize = 42;
+    const minTop = Math.max(8, this.computeTopClearance() + 6);
+    return {
+      left: Math.max(8, Math.min(vw - btnSize - 8, Math.round(left))),
+      top: Math.max(minTop, Math.min(vh - btnSize - 8, Math.round(top))),
+    };
+  }
+
+  restoreLauncherPos() {
+    const btn = this.root?.querySelector('.hq-launcher');
+    if (!btn) return;
+    try {
+      const raw = localStorage.getItem('hq_launcher_pos_v1');
+      if (!raw) {
+        btn.style.left = '';
+        btn.style.top = '';
+        btn.style.right = '';
+        btn.style.bottom = '';
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && Number.isFinite(Number(parsed.left)) && Number.isFinite(Number(parsed.top))) {
+        const clamped = this.clampLauncherPos(Number(parsed.left), Number(parsed.top));
+        btn.style.left = `${clamped.left}px`;
+        btn.style.top = `${clamped.top}px`;
+        btn.style.right = 'auto';
+        btn.style.bottom = 'auto';
+      }
+    } catch {}
+  }
+
+  resetLauncherPos() {
+    try { localStorage.removeItem('hq_launcher_pos_v1'); } catch {}
+    const btn = this.root?.querySelector('.hq-launcher');
+    if (btn) {
+      btn.style.left = '';
+      btn.style.top = '';
+      btn.style.right = '';
+      btn.style.bottom = '';
+    }
+    this.toast('悬浮球已恢复默认右下角位置');
+  }
+
+  initLauncherDrag(button) {
+    if (!button || button._hqDragBound) return;
+    button._hqDragBound = true;
+    let drag = null;
+    button.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      const rect = button.getBoundingClientRect();
+      drag = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        origLeft: rect.left,
+        origTop: rect.top,
+        moved: false,
+      };
+      try { button.setPointerCapture?.(e.pointerId); } catch {}
+    });
+    button.addEventListener('pointermove', (e) => {
+      if (!drag || (e.pointerId !== undefined && drag.pointerId !== e.pointerId)) return;
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (!drag.moved && Math.hypot(dx, dy) > 6) {
+        drag.moved = true;
+        button.classList.add('is-dragging');
+      }
+      if (!drag.moved) return;
+      const pos = this.clampLauncherPos(drag.origLeft + dx, drag.origTop + dy);
+      button.style.left = `${pos.left}px`;
+      button.style.top = `${pos.top}px`;
+      button.style.right = 'auto';
+      button.style.bottom = 'auto';
+    });
+    const finishDrag = (e) => {
+      if (!drag || (e.pointerId !== undefined && drag.pointerId !== e.pointerId)) return;
+      const wasMoved = drag.moved;
+      drag = null;
+      button.classList.remove('is-dragging');
+      if (wasMoved) {
+        this._suppressLauncherClickUntil = Date.now() + 260;
+        const rect = button.getBoundingClientRect();
+        const pos = this.clampLauncherPos(rect.left, rect.top);
+        try { localStorage.setItem('hq_launcher_pos_v1', JSON.stringify(pos)); } catch {}
+      }
+    };
+    button.addEventListener('pointerup', finishDrag);
+    button.addEventListener('pointercancel', finishDrag);
+  }
+
+  pushRequestLog(entry) {
+    if (!entry || typeof entry !== 'object') return;
+    this.requestLogs = [entry, ...(this.requestLogs || [])].slice(0, 15);
+    if (!this.expandedLogId) this.expandedLogId = entry.id;
+  }
+
+  formatLogReport(log) {
+    if (!log) return '';
+    return [
+      `[${log.kindLabel || log.kind}] ${log.timestamp}`,
+      `状态: ${log.status} | 路由: ${log.route || ''} | HTTP: ${log.httpStatus ?? '-'} | 耗时: ${log.durationMs || 0}ms | finish: ${log.finishReason || '-'}`,
+      `诊断: ${log.diagnosis?.summary || ''}`,
+      log.diagnosis?.detail ? `详情: ${log.diagnosis.detail}` : '',
+      `--- 发送给模型的请求 (${(log.request?.systemPrompt?.length || 0) + (log.request?.userPrompt?.length || 0)} 字) ---`,
+      log.request?.systemPrompt ? `[System]\n${log.request.systemPrompt}` : '',
+      `[User]\n${log.request?.userPrompt || ''}`,
+      `--- 模型返回原文 (${log.response?.rawText?.length || 0} 字) ---`,
+      log.response?.rawText || '(空返回)',
+    ].filter(Boolean).join('\n');
+  }
+
+  resolveInputLabel(el) {
+    if (!el) return '输入内容';
+    const lbl = el.closest('label');
+    if (lbl) {
+      const spanTxt = lbl.querySelector(':scope > span')?.textContent?.trim();
+      if (spanTxt) return spanTxt;
+      const ownTxt = [...lbl.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(' ').trim();
+      if (ownTxt) return ownTxt;
+    }
+    return el.getAttribute('placeholder') || el.getAttribute('name') || el.dataset?.field || '输入内容';
+  }
+
+  resolveInputSelector(el) {
+    if (!el) return '';
+    if (el.dataset?.field) return `[data-field="${el.dataset.field}"]`;
+    if (el.dataset?.wfield) return `[data-wfield="${el.dataset.wfield}"]`;
+    if (el.getAttribute('name')) return `[name="${el.getAttribute('name')}"]`;
+    return '';
+  }
+
+  updateImeBar(el = null) {
+    const barEl = this.root?.querySelector('.hq-ime-bar');
+    if (!barEl) return;
+    const target = el || this._imeTarget;
+    if (!target || !target.isConnected || this.expandModal) {
+      barEl.hidden = true;
+      return;
+    }
+    const label = this.resolveInputLabel(target);
+    const val = String(target.value ?? '');
+    const displayVal = target.type === 'password' ? '•'.repeat(val.length) : val;
+    barEl.hidden = false;
+    const lblNode = barEl.querySelector('.hq-ime-label');
+    const previewNode = barEl.querySelector('.hq-ime-preview');
+    if (lblNode) lblNode.textContent = `${label}（${val.length} 字）`;
+    if (previewNode) {
+      previewNode.textContent = displayVal || '（当前为空，可直接打字或点右侧放大编辑）';
+      previewNode.scrollTop = previewNode.scrollHeight;
+    }
+  }
+
+  hideImeBar() {
+    this._imeTarget = null;
+    const barEl = this.root?.querySelector('.hq-ime-bar');
+    if (barEl) barEl.hidden = true;
+  }
+
+  openExpandEditor(targetEl) {
+    if (!targetEl) return;
+    if (this._imeBlurTimer) {
+      clearTimeout(this._imeBlurTimer);
+      this._imeBlurTimer = null;
+    }
+    this.expandModal = {
+      label: this.resolveInputLabel(targetEl),
+      value: String(targetEl.value ?? ''),
+      targetEl,
+      selector: this.resolveInputSelector(targetEl),
+    };
+    this.hideImeBar();
+    this.render();
+    setTimeout(() => {
+      const edTa = this.root?.querySelector('[data-field="expand-editor-text"]');
+      if (edTa) {
+        edTa.focus();
+        try { edTa.setSelectionRange(edTa.value.length, edTa.value.length); } catch {}
+      }
+    }, 30);
+  }
+
+  applyExpandEditor() {
+    if (!this.expandModal) return;
+    const edTa = this.root?.querySelector('[data-field="expand-editor-text"]');
+    const nextVal = edTa ? String(edTa.value ?? '') : String(this.expandModal.value || '');
+    let target = this.expandModal.targetEl;
+    if ((!target || !target.isConnected) && this.expandModal.selector) {
+      target = this.root?.querySelector(this.expandModal.selector) || null;
+    }
+    const sel = this.expandModal.selector;
+    this.expandModal = null;
+    this.render();
+    if (target && target.isConnected) {
+      target.value = nextVal;
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (sel) {
+      const rebound = this.root?.querySelector(sel);
+      if (rebound) {
+        rebound.value = nextVal;
+        rebound.dispatchEvent(new Event('input', { bubbles: true }));
+        rebound.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+    this.toast('已写入输入框');
+  }
+
+  initMobileInputAssist() {
+    if (!this.root || this._imeBound) return;
+    this._imeBound = true;
+    const activateInput = (el) => {
+      if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA')) return;
+      if (el.dataset?.field === 'expand-editor-text' || el.disabled || el.readOnly) return;
+      if (['checkbox', 'radio', 'range', 'file', 'button', 'submit'].includes(el.type)) return;
+      if (this._imeBlurTimer) {
+        clearTimeout(this._imeBlurTimer);
+        this._imeBlurTimer = null;
+      }
+      this._imeTarget = el;
+      this.updateImeBar(el);
+    };
+    this.root.addEventListener('focusin', (e) => activateInput(e.target));
+    this.root.addEventListener('click', (e) => activateInput(e.target));
+    this.root.addEventListener('focusout', (e) => {
+      const el = e.target;
+      if (!el || el !== this._imeTarget) return;
+      this._imeBlurTimer = setTimeout(() => {
+        const ae = document.activeElement;
+        if (ae && this.root?.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return;
+        this.hideImeBar();
+      }, 160);
+    });
+    this.root.addEventListener('input', (e) => {
+      const el = e.target;
+      if (!el) return;
+      if (el.dataset?.field === 'expand-editor-text' && this.expandModal) {
+        this.expandModal.value = el.value;
+        const cnt = this.root?.querySelector('[data-role="expand-char-count"]');
+        if (cnt) cnt.textContent = `${String(el.value || '').length} 字符`;
+        return;
+      }
+      if (el === this._imeTarget) this.updateImeBar(el);
+    });
+    if (typeof window !== 'undefined' && window.visualViewport) {
+      this._onVvResize = () => {
+        if (!this.root) return;
+        const vv = window.visualViewport;
+        const diff = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+        const kbPad = diff > 100 ? diff : 0;
+        this.root.style.setProperty('--hq-kb-pad', `${kbPad}px`);
+        if (kbPad > 0 && this._imeTarget?.scrollIntoView) {
+          try { this._imeTarget.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch {}
+        }
+      };
+      window.visualViewport.addEventListener('resize', this._onVvResize);
+      window.visualViewport.addEventListener('scroll', this._onVvResize);
+    }
+  }
+
+  enhanceResizableTextareas(container) {
+    if (!container) return;
+    const textareas = container.querySelectorAll('textarea');
+    for (const ta of textareas) {
+      if (ta.closest('.hq-ta-wrap')) continue;
+      const wrap = document.createElement('div');
+      wrap.className = 'hq-ta-wrap';
+      ta.parentNode.insertBefore(wrap, ta);
+      wrap.appendChild(ta);
+
+      if (!ta.classList.contains('hq-no-wrap')) {
+        const expBtn = document.createElement('button');
+        expBtn.type = 'button';
+        expBtn.className = 'hq-ta-expand';
+        expBtn.title = '放大到屏幕上方清晰编辑';
+        expBtn.textContent = '⤢';
+        expBtn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          this.openExpandEditor(ta);
+        });
+        wrap.appendChild(expBtn);
+      }
+
+      const grip = document.createElement('div');
+      grip.className = 'hq-ta-grip';
+      grip.title = '按住上下拖动调整输入框高度';
+      let drag = null;
+      grip.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        drag = { pointerId: ev.pointerId, startY: ev.clientY, startH: ta.getBoundingClientRect().height || ta.offsetHeight || 72 };
+        try { grip.setPointerCapture?.(ev.pointerId); } catch {}
+      });
+      grip.addEventListener('pointermove', (ev) => {
+        if (!drag || (ev.pointerId !== undefined && drag.pointerId !== ev.pointerId)) return;
+        const nextH = Math.max(56, Math.min(440, Math.round(drag.startH + (ev.clientY - drag.startY))));
+        ta.style.height = `${nextH}px`;
+      });
+      const endGrip = (ev) => {
+        if (!drag || (ev.pointerId !== undefined && drag.pointerId !== ev.pointerId)) return;
+        drag = null;
+      };
+      grip.addEventListener('pointerup', endGrip);
+      grip.addEventListener('pointercancel', endGrip);
+      wrap.appendChild(grip);
+    }
   }
 
   mount() {
     if (this.root) return;
     const root = document.createElement('div');
     root.className = 'hq-root';
-    root.innerHTML = `<button class="hq-launcher" type="button" data-action="open" aria-label="打开宿主调教系统"></button><div class="hq-drawer" hidden></div>`;
+    root.innerHTML = `<button class="hq-launcher" type="button" data-action="open" aria-label="打开宿主调教系统"></button><div class="hq-drawer" hidden></div><div class="hq-ime-bar" hidden><div class="hq-ime-head"><span class="hq-ime-label">输入预览</span><div class="hq-c1-controls"><button type="button" class="hq-btn hq-btn-xs hq-btn-primary" data-action="ime-expand">⤢ 放大编辑</button><button type="button" class="hq-btn hq-btn-xs" data-action="ime-hide">收起</button></div></div><div class="hq-ime-preview"></div></div>`;
     document.body.appendChild(root);
     this.root = root;
+    this.applyLayoutInsets();
+    this.initLauncherDrag(root.querySelector('.hq-launcher'));
+    this.initMobileInputAssist();
+    if (typeof window !== 'undefined') {
+      this._onResize = () => this.applyLayoutInsets();
+      window.addEventListener('resize', this._onResize);
+    }
     this.off = this.store.subscribe(() => {
       this.renderLauncher();
       if (this.open) this.render();
@@ -9174,6 +10780,19 @@ class UI {
     this.actionChoices = null;
     try { this.off?.(); } catch {}
     this.off = null;
+    if (this._onResize && typeof window !== 'undefined') {
+      window.removeEventListener('resize', this._onResize);
+      this._onResize = null;
+    }
+    if (this._onVvResize && typeof window !== 'undefined' && window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', this._onVvResize);
+      window.visualViewport.removeEventListener('scroll', this._onVvResize);
+      this._onVvResize = null;
+    }
+    if (this._imeBlurTimer) {
+      clearTimeout(this._imeBlurTimer);
+      this._imeBlurTimer = null;
+    }
     this.root?.remove();
     this.root = null;
   }
@@ -9189,6 +10808,7 @@ class UI {
 
   openDrawer() {
     this.open = true;
+    this.applyLayoutInsets();
     const drawer = this.root?.querySelector('.hq-drawer');
     if (drawer) {
       drawer.hidden = false;
@@ -9220,6 +10840,14 @@ class UI {
     const drawer = this.root.querySelector('.hq-drawer');
     if (!drawer) return;
     const prevTabScroll = this.root.querySelector('.hq-tabs')?.scrollLeft || 0;
+    const sameTab = this._lastRenderedTab === this.tab;
+    const sameModal = this._lastRenderedModal === this.modal;
+    const prevMainScroll = sameTab ? (this.root.querySelector('.hq-main')?.scrollTop || 0) : 0;
+    const prevModalScroll = sameModal ? (this.root.querySelector('.hq-modal')?.scrollTop || 0) : 0;
+    const activeField = document.activeElement?.dataset?.field || '';
+    const activeSelStart = activeField === 'npc-search' ? document.activeElement.selectionStart : null;
+    const activeSelEnd = activeField === 'npc-search' ? document.activeElement.selectionEnd : null;
+    this.applyLayoutInsets();
     drawer.style.setProperty('--hq-accent', accent);
     setCollapsedSections(this.collapsedSections);
     this.perspectiveHost?.park?.();
@@ -9227,7 +10855,7 @@ class UI {
       shop: (s, u) => renderShopTab(s, u),
       system: (s, u) => renderSystem(s, u),
       settings: (s, u) => renderSettings(s, u),
-      records: (s) => renderRecords(s),
+      records: (s, u) => renderRecords(s, u),
     });
     const deckCount = this.deck?.activeCount?.() || 0;
     const corruptBanner = this.store.loadStatus === 'corrupt'
@@ -9251,6 +10879,24 @@ class UI {
     if (this.modal === 'deck') drawer.insertAdjacentHTML('beforeend', renderCommandDeck(this.deck, this));
     if (this.gearDetail) drawer.insertAdjacentHTML('beforeend', renderGearDetail(state, this.gearDetail));
     if (this.editingItem) drawer.insertAdjacentHTML('beforeend', renderItemEditor(state, this));
+    if (this.confirmModal) drawer.insertAdjacentHTML('beforeend', renderConfirmModal(this));
+    if (this.expandModal) drawer.insertAdjacentHTML('beforeend', renderExpandEditorModal(this));
+    this.enhanceResizableTextareas(drawer);
+    const nextMain = drawer.querySelector('.hq-main');
+    if (nextMain) nextMain.scrollTop = prevMainScroll;
+    const nextModal = drawer.querySelector('.hq-modal');
+    if (nextModal) nextModal.scrollTop = prevModalScroll;
+    if (activeField === 'npc-search') {
+      const searchEl = drawer.querySelector('[data-field="npc-search"]');
+      if (searchEl) {
+        searchEl.focus();
+        if (activeSelStart != null && activeSelEnd != null) {
+          try { searchEl.setSelectionRange(activeSelStart, activeSelEnd); } catch {}
+        }
+      }
+    }
+    this._lastRenderedTab = this.tab;
+    this._lastRenderedModal = this.modal;
     this.syncPerspectiveHost();
   }
 
@@ -9258,9 +10904,182 @@ class UI {
     const target = event.target.closest('[data-action]');
     if (!target) return;
     const action = target.dataset.action;
-    if (action === 'open') return this.openDrawer();
+    if (action === 'open') {
+      if (Date.now() < this._suppressLauncherClickUntil) return;
+      return this.openDrawer();
+    }
     if (action === 'close') return this.closeDrawer();
-    if (action === 'tab') { this.tab = target.dataset.tab; this.modal = null; this.gearDetail = null; return this.render(); }
+    if (action === 'tab') { this.tab = target.dataset.tab; this.modal = null; this.gearDetail = null; this.confirmModal = null; return this.render(); }
+    if (action === 'ime-expand') {
+      if (this._imeTarget) this.openExpandEditor(this._imeTarget);
+      return;
+    }
+    if (action === 'ime-hide') return this.hideImeBar();
+    if (action === 'expand-close') {
+      if (event.target === target || target.classList.contains('hq-icon-btn') || target.tagName === 'BUTTON') {
+        this.expandModal = null;
+        this.render();
+      }
+      return;
+    }
+    if (action === 'expand-apply') return this.applyExpandEditor();
+    if (action === 'confirm-cancel') {
+      if (event.target === target || target.classList.contains('hq-icon-btn') || target.tagName === 'BUTTON') {
+        this.confirmModal = null;
+        this.render();
+      }
+      return;
+    }
+    if (action === 'confirm-ok') {
+      const cm = this.confirmModal;
+      this.confirmModal = null;
+      if (!cm) return this.render();
+      if (cm.onConfirmAction === 'reset-blank') {
+        this.pendingCandidates = [];
+        this.c1.failedKey = '';
+        this.wizardDraft = {};
+        this.store.resetBlank({ keepApi: true });
+        this.status = { phase: '已重置为空白档', message: '所有预设与测试数据已清空（已保留 API 设置与撤销快照）。', busy: false };
+        this.toast('已清空为空白初始档');
+        return;
+      }
+      if (cm.onConfirmAction === 'save-load') {
+        const res = this.store.cloneFromChat(cm.payload?.chatId);
+        this.toast(res.ok ? `已载入存档：${cm.payload?.chatId}` : `载入失败：${res.error}`);
+        return this.render();
+      }
+      if (cm.onConfirmAction === 'save-delete') {
+        const ok = deleteSavedChat(cm.payload?.chatId);
+        this.toast(ok ? `已删除存档：${cm.payload?.chatId}` : '删除存档失败');
+        return this.render();
+      }
+      return this.render();
+    }
+    if (action === 'goto-logs') {
+      this.tab = 'records';
+      this.modal = null;
+      this.gearDetail = null;
+      this.render();
+      setTimeout(() => { this.root?.querySelector('#hq-request-logs')?.scrollIntoView?.({ block: 'start' }); }, 30);
+      return;
+    }
+    if (action === 'log-toggle') {
+      const lid = target.dataset.id || '';
+      this.expandedLogId = this.expandedLogId === lid ? null : lid;
+      return this.render();
+    }
+    if (action === 'log-clear') {
+      this.requestLogs = [];
+      this.expandedLogId = null;
+      return this.render();
+    }
+    if (action === 'log-copy') {
+      const log = (this.requestLogs || []).find((x) => x.id === target.dataset.id) || this.requestLogs?.[0];
+      const txt = this.formatLogReport(log);
+      if (txt && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(txt).then(() => this.toast('已复制完整诊断报告')).catch(() => this.toast('请展开原文长按复制'));
+      } else {
+        this.toast('请展开请求详情框全选复制');
+      }
+      return;
+    }
+    if (action === 'ui-top-preset') {
+      const val = target.dataset.offset || 'auto';
+      try { localStorage.setItem('hq_ui_top_offset', val); } catch {}
+      this.applyLayoutInsets();
+      return this.render();
+    }
+    if (action === 'reset-launcher-pos') return this.resetLauncherPos();
+    if (action === 'store-reset-blank') {
+      this.confirmModal = {
+        title: '确认清空当前会话存档？',
+        message: '该操作会把当前聊天的角色、人物、衣饰、技能与背包全部清空为空白初始档（自动保留你的 API 配置，且仍可通过 C1 卡片「撤销上次」恢复）。确定继续吗？',
+        confirmLabel: '确认清空为空白档',
+        danger: true,
+        onConfirmAction: 'reset-blank',
+      };
+      return this.render();
+    }
+    if (action === 'store-load-demo') {
+      this.pendingCandidates = [];
+      this.c1.failedKey = '';
+      this.wizardDraft = {};
+      this.store.loadDemo();
+      this.toast('已载入演示预览档案');
+      return;
+    }
+    if (action === 'save-create-slot') {
+      const name = String(this.saveSlotName || '').trim() || `备份_${new Date().toISOString().slice(5, 16).replace(/[:T]/g, '-')}`;
+      const res = this.store.saveNamedSlot(name);
+      this.saveSlotName = '';
+      this.toast(res.ok ? `已另存为备份槽：${name}` : `备份失败：${res.error}`);
+      return this.render();
+    }
+    if (action === 'save-load') {
+      const cid = target.dataset.chat || '';
+      if (!cid) return;
+      this.confirmModal = {
+        title: '确认覆盖当前会话存档？',
+        message: `将把存档【${cid}】复制覆盖到当前聊天（${this.store.chatId}），覆盖前会自动创建一次可撤销快照。`,
+        confirmLabel: '确认载入覆盖',
+        danger: false,
+        onConfirmAction: 'save-load',
+        payload: { chatId: cid },
+      };
+      return this.render();
+    }
+    if (action === 'save-delete') {
+      const cid = target.dataset.chat || '';
+      if (!cid || cid === this.store.chatId) return;
+      this.confirmModal = {
+        title: '确认永久删除存档？',
+        message: `将从本地存储永久移除【${cid}】的存档记录，删除后无法恢复。`,
+        confirmLabel: '确认永久删除',
+        danger: true,
+        onConfirmAction: 'save-delete',
+        payload: { chatId: cid },
+      };
+      return this.render();
+    }
+    if (action === 'save-export') {
+      const cid = target.dataset.chat || this.store.chatId;
+      let raw = '';
+      try { raw = localStorage.getItem(`hq_system_v7_${cid}`) || ''; } catch {}
+      const pretty = (() => { try { return JSON.stringify(JSON.parse(raw), null, 2); } catch { return raw; } })();
+      this.expandModal = { label: `存档 JSON（${cid}）`, value: pretty || this.store.exportJSON(), targetEl: null, selector: '' };
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(pretty || this.store.exportJSON()).then(() => this.toast('已复制并打开存档 JSON')).catch(() => {});
+      }
+      return this.render();
+    }
+    if (action === 'save-import-json') {
+      try {
+        const ok = this.store.importJSON(this.saveImportText);
+        if (!ok) throw new Error('保存失败');
+        this.saveImportText = '';
+        this.toast('已解析并导入存档到当前会话');
+      } catch (err) {
+        this.toast(`导入失败：${String(err?.message || err)}`);
+      }
+      return this.render();
+    }
+    if (action === 'api-source') {
+      const prefix = target.dataset.prefix;
+      const src = target.dataset.source;
+      if (!prefix || !src) return;
+      if (prefix === 'var') this.api_var_source = src;
+      if (prefix === 'gen') this.api_gen_source = src;
+      this.saveSettingsApi();
+      return this.render();
+    }
+    if (action === 'api-max-tokens') {
+      const prefix = target.dataset.prefix;
+      const tk = Math.min(32768, Math.max(256, Math.round(Number(target.dataset.tokens) || 8192)));
+      if (prefix === 'var') this.api_var_maxTokens = tk;
+      if (prefix === 'gen') this.api_gen_maxTokens = tk;
+      this.saveSettingsApi();
+      return this.render();
+    }
     if (action === 'open-wizard') { this.modal = 'wizard'; return this.render(); }
     if (action === 'close-wizard') { if (event.target === target || target.classList.contains('hq-icon-btn') || target.tagName === 'BUTTON') { this.modal = null; this.render(); } return; }
     if (action === 'open-sync') { this.modal = 'sync'; return this.render(); }
@@ -9742,6 +11561,18 @@ class UI {
     }
     if (field === 'api-var-presetMode') { this.api_var_presetMode = event.target.value; this.render(); return; }
     if (field === 'api-gen-presetMode') { this.api_gen_presetMode = event.target.value; this.render(); return; }
+    if (field === 'api-var-provider') { this.api_var_provider = event.target.value; this.render(); return; }
+    if (field === 'api-gen-provider') { this.api_gen_provider = event.target.value; this.render(); return; }
+    if (field === 'api-var-stProfileSelect') { this.api_var_stProfileId = event.target.value; this.render(); return; }
+    if (field === 'api-gen-stProfileSelect') { this.api_gen_stProfileId = event.target.value; this.render(); return; }
+    if (field === 'ui-top-offset') {
+      const raw = String(event.target.value || '').trim();
+      const val = raw === '' ? 'auto' : String(Math.max(0, Math.min(160, Math.round(Number(raw) || 0))));
+      try { localStorage.setItem('hq_ui_top_offset', val); } catch {}
+      this.applyLayoutInsets();
+      this.render();
+      return;
+    }
     const target = event.target.closest('[data-action="projection"]');
     if (target) {
       const mode = target.value;
@@ -9866,10 +11697,20 @@ class UI {
     if (field === 'api-var-model') this.api_var_model = event.target.value;
     if (field === 'api-var-key') this.api_var_key = event.target.value;
     if (field === 'api-var-presetName') this.api_var_presetName = event.target.value;
+    if (field === 'api-var-vertexRegion') this.api_var_vertexRegion = event.target.value;
+    if (field === 'api-var-vertexSaJson') this.api_var_vertexSaJson = event.target.value;
+    if (field === 'api-var-stProfileId') this.api_var_stProfileId = event.target.value;
+    if (field === 'api-var-maxTokens') this.api_var_maxTokens = event.target.value;
     if (field === 'api-gen-url') this.api_gen_url = event.target.value;
     if (field === 'api-gen-model') this.api_gen_model = event.target.value;
     if (field === 'api-gen-key') this.api_gen_key = event.target.value;
     if (field === 'api-gen-presetName') this.api_gen_presetName = event.target.value;
+    if (field === 'api-gen-vertexRegion') this.api_gen_vertexRegion = event.target.value;
+    if (field === 'api-gen-vertexSaJson') this.api_gen_vertexSaJson = event.target.value;
+    if (field === 'api-gen-stProfileId') this.api_gen_stProfileId = event.target.value;
+    if (field === 'api-gen-maxTokens') this.api_gen_maxTokens = event.target.value;
+    if (field === 'save-slot-name') this.saveSlotName = event.target.value;
+    if (field === 'save-import-text') this.saveImportText = event.target.value;
     if (field === 'deck-new-intent') this.deckNewIntent = event.target.value;
     if (field === 'deck-edit-text') this.editDeckText = event.target.value;
     if (field === 'mig-json') this.migrationInput = event.target.value;
@@ -10436,32 +12277,49 @@ class UI {
   }
 
   setSettingsApiMode(mode) {
-    if (!['follow_main', 'shared_custom', 'separate'].includes(mode)) return;
+    if (!['follow_main', 'shared_custom', 'separate', 'per_task'].includes(mode)) return;
     const sys = this.store.state.系统;
     sys.接口设置 ||= {};
     sys.接口设置.模式 = mode;
+    saveGlobalApiSettings(sys.接口设置);
     this.store.save();
     this.toast('已切换插件 API 路由模式');
   }
 
   saveSettingsApi() {
     const sys = this.store.state.系统;
-    sys.接口设置 ||= { 模式: 'follow_main', 变量API: {}, 生成API: {} };
+    sys.接口设置 ||= { 模式: 'per_task', 变量API: {}, 生成API: {} };
     const cfg = sys.接口设置;
+    cfg.模式 = 'per_task';
     cfg.变量API ||= {};
     cfg.生成API ||= {};
+    if (this.api_var_source !== undefined) cfg.变量API.source = this.api_var_source;
+    if (this.api_var_provider !== undefined) cfg.变量API.provider = this.api_var_provider;
     if (this.api_var_url !== undefined) cfg.变量API.url = String(this.api_var_url).trim();
     if (this.api_var_model !== undefined) cfg.变量API.model = String(this.api_var_model).trim();
     if (this.api_var_key !== undefined) cfg.变量API.key = String(this.api_var_key).trim();
+    if (this.api_var_vertexRegion !== undefined) cfg.变量API.vertexRegion = String(this.api_var_vertexRegion).trim() || 'global';
+    if (this.api_var_vertexSaJson !== undefined) cfg.变量API.vertexServiceAccountJson = String(this.api_var_vertexSaJson).trim();
+    if (this.api_var_stProfileId !== undefined) cfg.变量API.stProfileId = String(this.api_var_stProfileId).trim();
+    if (this.api_var_maxTokens !== undefined) cfg.变量API.maxTokens = Math.min(32768, Math.max(256, Math.round(Number(this.api_var_maxTokens) || 8192)));
     if (this.api_var_presetMode !== undefined) cfg.变量API.presetMode = this.api_var_presetMode;
     if (this.api_var_presetName !== undefined) cfg.变量API.presetName = String(this.api_var_presetName).trim();
+
+    if (this.api_gen_source !== undefined) cfg.生成API.source = this.api_gen_source;
+    if (this.api_gen_provider !== undefined) cfg.生成API.provider = this.api_gen_provider;
     if (this.api_gen_url !== undefined) cfg.生成API.url = String(this.api_gen_url).trim();
     if (this.api_gen_model !== undefined) cfg.生成API.model = String(this.api_gen_model).trim();
     if (this.api_gen_key !== undefined) cfg.生成API.key = String(this.api_gen_key).trim();
+    if (this.api_gen_vertexRegion !== undefined) cfg.生成API.vertexRegion = String(this.api_gen_vertexRegion).trim() || 'global';
+    if (this.api_gen_vertexSaJson !== undefined) cfg.生成API.vertexServiceAccountJson = String(this.api_gen_vertexSaJson).trim();
+    if (this.api_gen_stProfileId !== undefined) cfg.生成API.stProfileId = String(this.api_gen_stProfileId).trim();
+    if (this.api_gen_maxTokens !== undefined) cfg.生成API.maxTokens = Math.min(32768, Math.max(256, Math.round(Number(this.api_gen_maxTokens) || 8192)));
     if (this.api_gen_presetMode !== undefined) cfg.生成API.presetMode = this.api_gen_presetMode;
     if (this.api_gen_presetName !== undefined) cfg.生成API.presetName = String(this.api_gen_presetName).trim();
+
+    saveGlobalApiSettings(cfg);
     this.store.save();
-    this.toast('已保存 API 与预设设置（本地存储）');
+    this.toast('已保存 API 与独立路由配置（跨会话自动延续）');
   }
 
   setPrimary(id) {
@@ -10552,24 +12410,60 @@ class UI {
       ? Boolean(apiCfg.生成API?.url && apiCfg.生成API?.model)
       : (apiCfg?.模式 === 'shared_custom' && Boolean(apiCfg.变量API?.url && apiCfg.变量API?.model));
     let items = [];
-    if (canHostAI || hasCustomGen) {
+      if (canHostAI || hasCustomGen) {
+      const genPrompt = buildItemPrompt({ cats: this.genCats, body: this.genBody, genres: this.genGenres, desc, count, words });
+      const genSys = '只输出符合要求长度的商品 JSON 数组，不附带多余解释。';
       const { signal, release } = this.createAbortSignal();
       try {
         const routed = await callRoutedLLM({
           host: this.host,
           apiSettings: apiCfg,
           taskKind: 'generation',
-          prompt: buildItemPrompt({ cats: this.genCats, body: this.genBody, genres: this.genGenres, desc, count, words }),
-          systemPrompt: '只输出符合要求长度的商品 JSON 数组，不附带多余解释。',
+          prompt: genPrompt,
+          systemPrompt: genSys,
           responseLength: Math.min(8000, 1200 + count * Math.max(700, Math.round(words * 1.6))),
           timeout: 120000,
           signal,
         });
         if (this.disposed || this.epoch !== startEpoch || this.store.chatId !== startChatId) return;
         items = parseGeneratedItems(routed.text, { cats: this.genCats, body: this.genBody, genres: this.genGenres, count, words });
+        this.pushRequestLog({
+          id: `log-${Date.now()}-gen`,
+          timestamp: new Date().toISOString(),
+          kind: 'shop_gen',
+          kindLabel: 'AI 生成商品',
+          status: items.length ? 'ok' : 'parse_error',
+          route: routed.telemetry?.model || 'host-main',
+          httpStatus: routed.telemetry?.httpStatus ?? 200,
+          finishReason: routed.telemetry?.finishReason || '',
+          durationMs: routed.telemetry?.durationMs || 0,
+          promptChars: routed.telemetry?.promptChars || genPrompt.length,
+          responseChars: routed.telemetry?.responseChars || routed.text.length,
+          appliedOps: [],
+          rejectedOps: [],
+          request: { systemPrompt: genSys, userPrompt: genPrompt },
+          response: { rawText: routed.text },
+          diagnosis: { summary: items.length ? `成功生成 ${items.length} 件商品` : '未解析出符合字数/格式的商品 JSON', detail: '' },
+        });
         if (!items.length) throw new Error(`模型没有返回接近 ${words} 字、格式正确的商品`);
       } catch (error) {
         if (this.disposed || this.epoch !== startEpoch || this.store.chatId !== startChatId) return;
+        this.pushRequestLog({
+          id: `log-${Date.now()}-gen-err`,
+          timestamp: new Date().toISOString(),
+          kind: 'shop_gen',
+          kindLabel: 'AI 生成商品',
+          status: 'error',
+          route: apiCfg?.模式 || 'follow_main',
+          durationMs: 0,
+          promptChars: genPrompt.length,
+          responseChars: 0,
+          appliedOps: [],
+          rejectedOps: [],
+          request: { systemPrompt: genSys, userPrompt: genPrompt },
+          response: { rawText: '' },
+          diagnosis: { summary: String(error.message || error), detail: '' },
+        });
         this.genBusy = false;
         this.genError = `生成失败：${String(error.message || error)}`;
         this.render();
@@ -10694,7 +12588,7 @@ class UI {
     const get = (name) => form.querySelector(`[name="${name}"]`)?.value?.trim() || '';
     const getBool = (name) => Boolean(form.querySelector(`[name="${name}"]`)?.checked);
     const fields = {
-      name: get('name') || '林晚',
+      name: get('name') || '未建档',
       sex: get('sex') || '女',
       age: Number(get('age')) || 20,
       race: get('race') || '人类',
@@ -10735,19 +12629,27 @@ class UI {
         当前锚点状态: '日常',
       };
       h.外貌 = fields.appearance || h.外貌;
+      if (fields.outfit) {
+        h.衣饰 ||= {};
+        h.衣饰.服装 ||= {};
+        if (!h.衣饰.服装.上衣 || h.衣饰.服装.上衣 === '无') h.衣饰.服装.上衣 = fields.outfit;
+      }
       h.身体 ||= {};
       h.身体.身高 = fields.height;
       h.身体.体重 = fields.weight;
       h.身体.罩杯 = fields.cup;
       h.身体.身体数据 ||= {};
+      h.身体.身体数据.身高 = String(fields.height);
+      h.身体.身体数据.体重 = String(fields.weight);
+      h.身体.身体数据.罩杯 = fields.cup;
       h.身体.身体数据.基础 ||= {};
       h.身体.身体数据.基础.身高 = fields.height;
       h.身体.身体数据.基础.体重 = fields.weight;
       h.身体.身体数据.基础.罩杯 = fields.cup;
       const mParts = fields.measurements.split('/').map((x) => Number(x.trim()));
-      if (mParts[0]) h.身体.身体数据.基础.胸围 = mParts[0];
-      if (mParts[1]) h.身体.身体数据.基础.腰围 = mParts[1];
-      if (mParts[2]) h.身体.身体数据.基础.臀围 = mParts[2];
+      if (mParts[0]) { h.身体.身体数据.基础.胸围 = mParts[0]; h.身体.身体数据.胸围 = String(mParts[0]); }
+      if (mParts[1]) { h.身体.身体数据.基础.腰围 = mParts[1]; h.身体.身体数据.腰围 = String(mParts[1]); }
+      if (mParts[2]) { h.身体.身体数据.基础.臀围 = mParts[2]; h.身体.身体数据.臀围 = String(mParts[2]); }
       h.性格 ||= {};
       h.性格.综合描述 = fields.personality || h.性格.综合描述;
       h.性格.综合 = fields.personality || h.性格.综合;
@@ -11315,6 +13217,22 @@ class UI {
     });
     if (this.disposed) return;
     this.apiTestStatus[kind] = res.message;
+    this.pushRequestLog({
+      id: `log-${Date.now()}-probe`,
+      timestamp: new Date().toISOString(),
+      kind: 'api_test',
+      kindLabel: `API 探针 (${kind === 'generation' ? '生成' : '变量'})`,
+      status: res.ok ? 'ok' : 'error',
+      route: res.route ? `${res.route.model || 'host'} @ ${res.route.url || res.route.transport}` : kind,
+      durationMs: res.latencyMs || 0,
+      promptChars: 42,
+      responseChars: String(res.replyPreview || '').length,
+      appliedOps: [],
+      rejectedOps: [],
+      request: { systemPrompt: 'Health check probe.', userPrompt: 'Connection check. Reply with OK only.' },
+      response: { rawText: res.replyPreview || res.message },
+      diagnosis: { summary: res.message, detail: '' },
+    });
     this.toast(res.message);
     if (this.open) this.render();
   }
@@ -11453,6 +13371,7 @@ class UI {
         return;
       }
 
+      if (result.diagnostics) this.pushRequestLog(result.diagnostics);
       if (result.telemetry) {
         this.lastTelemetry = result.telemetry;
         if (c3) {
@@ -11465,7 +13384,7 @@ class UI {
       if (result.parseError) {
         c1.最后结果 = '解析失败（未标记完成）';
         this.c1.failedKey = latest.key;
-        this.status = { phase: '候选 JSON 解析失败', message: result.parseError, busy: false };
+        this.status = { phase: '候选 JSON 解析失败', message: `${result.parseError}（可在「记录」页查看完整请求/返回原文与报错位置）`, busy: false };
         this.c3Status = '解析异常，未消费为无变化';
         this.store.save();
         return;
@@ -11502,14 +13421,17 @@ class UI {
         phase: c1.最后结果,
         message: result.conflict
           ? '生成补丁期间状态已被其他操作改写；本次补丁已放弃，可稍后手动重试。'
-          : (result.rejected?.length
-            ? `${result.rejected.length} 条被拒绝：${result.rejected.map((x) => x.reason).join('；')}`
-            : (this.pendingCandidates.length ? `已自动应用 ${result.applied || 0} 条；另有 ${this.pendingCandidates.length} 条低置信候选待人工确认。` : '高置信状态已写入插件 localStorage；卡内 MVU 未被改写。')),
+          : (result.warning
+            ? `${result.warning}；已应用 ${result.applied || 0} 条${result.rejected?.length ? `，${result.rejected.length} 条被拒绝` : ''}。`
+            : (result.rejected?.length
+              ? `已应用 ${result.applied || 0} 条，${result.rejected.length} 条被拒绝：${result.rejected.map((x) => x.reason).join('；')}`
+              : (this.pendingCandidates.length ? `已自动应用 ${result.applied || 0} 条；另有 ${this.pendingCandidates.length} 条低置信候选待人工确认。` : '高置信状态已写入插件 localStorage；卡内 MVU 未被改写。'))),
         busy: false,
       };
       this.store.save();
     } catch (error) {
       if (this.disposed || this.epoch !== startEpoch || this.store.chatId !== startChatId || error?.name === 'AbortError') return;
+      if (error?.diagnostics) this.pushRequestLog(error.diagnostics);
       c1.最后结果 = '补记失败';
       const attempts = (Number(this.c3.retryCount) || 0) + 1;
       const maxRetry = Number(c3?.重试?.最大) || 0;
@@ -11811,6 +13733,11 @@ function bindEvents() {
     ui.onHostMessage();
     if (ui.open) ui.render();
   }));
+  listeners.push(host.on('CHARACTER_MESSAGE_RENDERED', () => {
+    if (!active || !ui) return;
+    ui.onHostMessage();
+    if (ui.open) ui.render();
+  }));
   for (const evt of ['MESSAGE_EDITED', 'MESSAGE_DELETED', 'MESSAGE_SWIPED']) {
     listeners.push(host.on(evt, () => {
       if (!active || !ui) return;
@@ -11835,6 +13762,7 @@ async function onActivate() {
       sync: () => ui?.runSync(),
       auto: () => ui?.onHostMessage(),
       runC1: () => ui?.runC1Now(),
+      logs: () => ui?.requestLogs || [],
     };
     console.info('[HQ] 宿主调教系统插件 C2+C3 已加载');
   } catch (error) {
