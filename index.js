@@ -1674,10 +1674,14 @@ function buildNarrativeDirective(settings) {
   const lengthId = cfg.篇幅预设 || 'standard';
   const lengthPreset = NARRATIVE_LENGTH_PRESETS.find((l) => l.id === lengthId) || NARRATIVE_LENGTH_PRESETS[1];
   const fourChoices = cfg.启用四行动美化 !== false;
+  const antiRepeatOutfit = cfg.防衣物参数复读 !== false;
   const parts = [
     `[必要事实] 叙事视角要求：${person.directive}`,
     `本轮篇幅参考：【${lengthPreset.label}】常规互动约 ${lengthPreset.shortRange}，核心剧情/高潮场景约 ${lengthPreset.keyRange}，避免水字数或草率断尾。`,
   ];
+  if (antiRepeatOutfit) {
+    parts.push('防参数复读硬约束：除非本轮实际发生了换装、脱衣、破损、弄脏或身体改造，否则严禁重复报数或复述角色当前穿搭的具体材质、丝袜丹数(D)、鞋跟厘米数及三围数字；改用体感、动作与视线描写。');
+  }
   if (fourChoices) {
     parts.push('正文末尾必须附带规范格式：\n【行动抉择】\n[选项1] ...\n[选项2] ...\n[选项3] ...\n[选项4] ...');
   }
@@ -1776,7 +1780,7 @@ function composeWizardProfileText(fields = {}) {
     f.theme ? `初始关注路线：${f.theme}` : '',
     `叙事要求：${person.id}｜篇幅【${lengthPreset.label}（${lengthPreset.shortRange}）】`,
     '',
-    '请从上述初始地点与生活日常自然开场；不要默认强制绑定任何路线主题，开篇只需轻微埋入一点异常或契机，并在结尾附带【行动抉择】4 个选项。',
+    '请从上述初始地点与生活日常自然开场；不要默认强制绑定任何路线主题，开篇只需轻微埋入一点异常或契机，并在结尾附带【行动抉择】4 个选项。（初始穿搭与三围参数仅用于首轮定调，后续回合如无换装或改造，请勿重复报数复读。）',
   ];
   return lines.filter((line) => line !== '').join('\n');
 }
@@ -1788,7 +1792,7 @@ function buildClueTriggerText(clue = {}) {
   if (c.来源) parts.push(`线索来源：${c.来源}`);
   if (c.摘要) parts.push(`已知情报：${c.摘要}`);
   if (c.相关主题) parts.push(`涉及方向：${c.相关主题}`);
-  return `${parts.join('；')}。请推动这段探索剧情并视情况触发遭遇或新线索。`;
+  return `${parts.join('；')}。请推动这段探索剧情；如由此展开正式目标，请通过【沙盒终端】明确下发对应的主线任务（含任务编号、目标、判定与积分奖励）或支线任务，并视情况触发遭遇或新线索。`;
 }
 
 function buildShopQueryCommand(count = 3, filterHint = '') {
@@ -5255,7 +5259,7 @@ return { DEMO_STATE, createBlankState };
 })();
 
 // ---- lib/store.js ----
-const { Store, normalizeState, normalizeApiSettings, dedupeState, getPath, setPath, saveGlobalApiSettings, loadGlobalApiSettings, listSavedChats, deleteSavedChat } = (() => {
+const { Store, normalizeState, normalizeApiSettings, dedupeState, getPath, setPath, normalizeItemName, isSameNamedItem, SEX_STAT_KEY_MAP, syncSexExpStats, saveGlobalApiSettings, loadGlobalApiSettings, listSavedChats, deleteSavedChat } = (() => {
 
 
 
@@ -5418,6 +5422,197 @@ function dedupeBy(list, keyFn) {
   });
 }
 
+function normalizeItemName(name) {
+  let s = String(name || '').trim();
+  if (!s) return '';
+  s = s
+    .replace(/（[^）]*）|\([^)]*\)|【[^】]*】|\[[^\]]*\]/g, '')
+    .replace(/(?:已佩戴|已装备|穿戴中|未装备|使用中|生效中|永久|临时|可拆卸|不可拆卸)+$/g, '')
+    .replace(/[\s·・,，.。:：;；!！?？'"“”‘’\-_/\\~～]+/g, '')
+    .toLowerCase();
+  return s;
+}
+
+function isSameNamedItem(aName, bName) {
+  const rawA = String(aName || '').trim();
+  const rawB = String(bName || '').trim();
+  if (!rawA || !rawB) return false;
+  if (rawA === rawB) return true;
+  const na = normalizeItemName(rawA);
+  const nb = normalizeItemName(rawB);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const shorter = na.length <= nb.length ? na : nb;
+  const longer = na.length <= nb.length ? nb : na;
+  if (shorter.length >= 4 && longer.includes(shorter) && (shorter.length / longer.length) >= 0.65) {
+    return true;
+  }
+  return false;
+}
+
+function preferItemStatus(cur, inc) {
+  const a = String(cur || '').trim();
+  const b = String(inc || '').trim();
+  const wornRe = /已佩戴|穿戴中|已装备|生效中/;
+  if (b && wornRe.test(b)) return b;
+  if (a && wornRe.test(a) && (!b || b === '未装备')) return a;
+  return b || a || '未装备';
+}
+
+function mergeBagOrEquipItem(existing, incoming) {
+  if (!isObject(existing)) return isObject(incoming) ? clone(incoming) : incoming;
+  if (!isObject(incoming)) return existing;
+  const descA = String(existing.描述 || existing.备注 || '');
+  const descB = String(incoming.描述 || incoming.备注 || '');
+  const chosenDesc = existing.描述已改
+    ? descA
+    : (descB.length > descA.length ? descB : (descA || descB));
+  const merged = {
+    ...existing,
+    ...incoming,
+    名称: existing.名称 || incoming.名称,
+    类目: (existing.类目 && existing.类目 !== '其他') ? existing.类目 : (incoming.类目 || existing.类目 || '其他'),
+    状态: preferItemStatus(existing.状态, incoming.状态),
+    数量: Math.max(1, Number(existing.数量) || 1, Number(incoming.数量) || 1),
+    描述: existing.描述 !== undefined || incoming.描述 !== undefined ? chosenDesc : undefined,
+    备注: existing.备注 !== undefined || incoming.备注 !== undefined ? (descB.length > descA.length ? descB : (existing.备注 || incoming.备注 || '')) : undefined,
+    部位标签: [...new Set([...arrFrom(existing.部位标签), ...arrFrom(incoming.部位标签)].filter(Boolean))],
+    题材: [...new Set([...arrFrom(existing.题材), ...arrFrom(incoming.题材)].filter(Boolean))],
+    特殊: {
+      ...(isObject(existing.特殊) ? existing.特殊 : {}),
+      ...(isObject(incoming.特殊) ? incoming.特殊 : {}),
+    },
+  };
+  if (merged.描述 === undefined) delete merged.描述;
+  if (merged.备注 === undefined) delete merged.备注;
+  if (existing.描述已改) merged.描述已改 = true;
+  return merged;
+}
+
+function mergeNamedList(list, nameAccessor, mergeFn) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    if (!item) continue;
+    const itemName = nameAccessor(item);
+    if (!itemName) {
+      out.push(item);
+      continue;
+    }
+    const idx = out.findIndex((other) => isSameNamedItem(nameAccessor(other), itemName));
+    if (idx < 0) out.push(item);
+    else out[idx] = mergeFn(out[idx], item);
+  }
+  return out;
+}
+
+const FETISH_THRESHOLDS_LOCAL = [0, 30, 80, 160, 280, 450];
+function fetishLevelFromExp(exp, curLv = 0) {
+  let lv = Math.max(0, Number(curLv) || 0);
+  for (let i = 1; i < FETISH_THRESHOLDS_LOCAL.length; i += 1) {
+    if (exp >= FETISH_THRESHOLDS_LOCAL[i]) lv = Math.max(lv, i);
+  }
+  return Math.min(5, lv);
+}
+
+function mergeFetishEntry(existing, incoming, { addIncomingExp = false } = {}) {
+  const baseExp = Math.max(0, Number(existing?.经验) || 0);
+  const incExp = Math.max(0, Number(incoming?.经验) || 0);
+  const incDelta = Math.max(0, Number(incoming?.经验增量) || 0);
+  let nextExp = Math.max(baseExp, incExp);
+  if (addIncomingExp) {
+    if (incDelta > 0) nextExp = baseExp + incDelta;
+    else if (incExp > baseExp) nextExp = incExp;
+    else if (incExp > 0) nextExp = baseExp + incExp;
+  }
+  const nextLv = fetishLevelFromExp(nextExp, Math.max(Number(existing?.等级) || 0, Number(incoming?.等级) || 0));
+  const sliceA = isObject(existing?.三态切片) ? existing.三态切片 : {};
+  const sliceB = isObject(incoming?.三态切片) ? incoming.三态切片 : {};
+  return {
+    ...existing,
+    ...incoming,
+    id: existing?.id || incoming?.id,
+    名称: existing?.名称 || incoming?.名称,
+    类别: existing?.类别 || incoming?.类别 || '未分类',
+    等级: nextLv,
+    经验: nextExp,
+    描述: String(incoming?.描述 || '').length > String(existing?.描述 || '').length ? incoming.描述 : (existing?.描述 || incoming?.描述 || ''),
+    觉醒癖好: incoming?.觉醒癖好 || existing?.觉醒癖好 || '',
+    三态切片: {
+      日常态: sliceB.日常态 || sliceA.日常态 || '',
+      执勤战斗态: sliceB.执勤战斗态 || sliceA.执勤战斗态 || '',
+      亲密态: sliceB.亲密态 || sliceA.亲密态 || '',
+    },
+  };
+}
+
+function tattooMergeKey(item) {
+  if (typeof item === 'string') return normalizeItemName(item);
+  if (!isObject(item)) return '';
+  const part = normalizeItemName(item.部位 || '');
+  const pat = normalizeItemName(item.图案 || item.名称 || item.描述 || '');
+  return pat ? `${part}|${pat}` : part;
+}
+
+function modMergeKey(item) {
+  if (typeof item === 'string') return normalizeItemName(item);
+  if (!isObject(item)) return '';
+  const name = normalizeItemName(item.名称 || item.项目 || '');
+  const part = normalizeItemName(item.部位 || '');
+  const type = normalizeItemName(item.类型 || '');
+  return name ? `${part}|${name}` : `${type}|${part}|${normalizeItemName(item.描述 || '')}`;
+}
+
+const SEX_STAT_KEY_MAP = [
+  ['人数', '经历对象数', '人'],
+  ['次数', '总性行为次数', '次'],
+  ['高潮次数', '高潮次数', '次'],
+  ['性交次数', '性交次数', '次'],
+  ['中出次数', '中出次数', '次'],
+  ['出轨性交次数', '出轨性交次数', '次'],
+  ['虫姦次数', '虫姦次数', '次'],
+  ['兽姦次数', '兽姦次数', '次'],
+  ['出产次数', '出产次数', '次'],
+  ['堕胎次数', '堕胎次数', '次'],
+  ['出产性交次数', '出产性交次数', '次'],
+  ['堕胎性交次数', '堕胎性交次数', '次'],
+];
+
+function syncSexExpStats(state, touchedTopKeys = null) {
+  const se = state?.宿主?.性经验;
+  if (!isObject(se)) return state;
+  if ((Number(se.性交次数) || 0) > (Number(se.次数) || 0)) {
+    se.次数 = Number(se.性交次数) || 0;
+  }
+  if (!Array.isArray(se.统计项)) {
+    se.统计项 = SEX_STAT_KEY_MAP.map(([k, label, unit], i) => ({
+      id: `st-auto-${i}`,
+      名称: label,
+      次数: Math.max(0, Number(se[k]) || 0),
+      单位: unit,
+      说明: '',
+    }));
+    return state;
+  }
+  const touched = touchedTopKeys instanceof Set ? touchedTopKeys : null;
+  for (let i = 0; i < SEX_STAT_KEY_MAP.length; i += 1) {
+    const [topKey, label, unit] = SEX_STAT_KEY_MAP[i];
+    let row = se.统计项.find((r) => r && (r.名称 === label || r.名称 === topKey));
+    const topVal = Math.max(0, Number(se[topKey]) || 0);
+    if (!row) {
+      row = { id: `st-auto-${i}`, 名称: label, 次数: topVal, 单位: unit, 说明: '' };
+      se.统计项.push(row);
+    } else if (touched && touched.has(topKey)) {
+      row.次数 = topVal;
+    } else {
+      const mergedVal = Math.max(topVal, Math.max(0, Number(row.次数) || 0));
+      se[topKey] = mergedVal;
+      row.次数 = mergedVal;
+    }
+  }
+  return state;
+}
+
 function dedupeState(state) {
   try {
     state.系统.激活主题线 = [...new Set((state.系统.激活主题线 || []).filter(Boolean))];
@@ -5432,26 +5627,61 @@ function dedupeState(state) {
     if (Array.isArray(state.宿主?.身体?.催眠)) {
       state.宿主.身体.催眠 = dedupeBy(state.宿主.身体.催眠, (h) => h && (h.id || `${h.词条名 || ''}|${h.类型 || ''}|${h.内容 || ''}`));
     }
+    if (Array.isArray(state.宿主?.身体?.纹身)) {
+      state.宿主.身体.纹身 = dedupeBy(state.宿主.身体.纹身, (x) => tattooMergeKey(x));
+    }
+    if (Array.isArray(state.宿主?.身体?.烙印)) {
+      state.宿主.身体.烙印 = dedupeBy(state.宿主.身体.烙印, (x) => tattooMergeKey(x));
+    }
+    if (Array.isArray(state.宿主?.身体?.改造)) {
+      state.宿主.身体.改造 = dedupeBy(state.宿主.身体.改造, (x) => modMergeKey(x));
+    }
     if (Array.isArray(state.系统?.线索簿)) {
       state.系统.线索簿 = dedupeBy(state.系统.线索簿, (c) => c && (c.id || c.标题));
+    }
+    if (Array.isArray(state.系统?.支线任务)) {
+      state.系统.支线任务 = dedupeBy(state.系统.支线任务, (t) => t && (t.编号 || normalizeItemName(t.标题) || t.标题));
     }
     if (Array.isArray(state.系统?.过往任务)) {
       state.系统.过往任务 = dedupeBy(state.系统.过往任务, (t) => t && (t.id || `${t.编号 || ''}|${t.标题 || ''}`));
     }
-    if (state.宿主?.性癖) {
-      state.宿主.性癖.列表 = dedupeBy(state.宿主.性癖.列表, (f) => f && (f.id || f.名称));
+    if (state.宿主?.性癖 && Array.isArray(state.宿主.性癖.列表)) {
+      state.宿主.性癖.列表 = mergeNamedList(state.宿主.性癖.列表, (f) => f?.名称, (a, b) => mergeFetishEntry(a, b, { addIncomingExp: false }));
+    }
+    if (Array.isArray(state.宿主?.性经验?.关系物种)) {
+      const speciesMap = new Map();
+      for (const s of state.宿主.性经验.关系物种) {
+        if (!s || !s.类别) continue;
+        const prev = speciesMap.get(s.类别);
+        if (!prev) {
+          speciesMap.set(s.类别, { ...s, 次数: Math.max(0, Number(s.次数) || 0), 物种描述: String(s.物种描述 || '') });
+        } else {
+          prev.次数 = Math.max(prev.次数, Math.max(0, Number(s.次数) || 0));
+          if (String(s.物种描述 || '').length > prev.物种描述.length) prev.物种描述 = String(s.物种描述 || '');
+        }
+      }
+      state.宿主.性经验.关系物种 = [...speciesMap.values()];
     }
     if (state.宿主?.技能与称号) {
-      state.宿主.技能与称号.常规技能 = dedupeBy(state.宿主.技能与称号.常规技能, (s) => s && (s.id || s.名称));
-      state.宿主.技能与称号.色情技能 = dedupeBy(state.宿主.技能与称号.色情技能, (s) => s && (s.id || s.名称));
+      state.宿主.技能与称号.常规技能 = mergeNamedList(state.宿主.技能与称号.常规技能, (s) => (typeof s === 'object' ? s?.名称 : s), (a, b) => (isObject(a) && isObject(b) ? { ...a, ...b, 描述: (String(b.描述 || '').length > String(a.描述 || '').length ? b.描述 : a.描述) } : a));
+      state.宿主.技能与称号.色情技能 = mergeNamedList(state.宿主.技能与称号.色情技能, (s) => (typeof s === 'object' ? s?.名称 : s), (a, b) => (isObject(a) && isObject(b) ? { ...a, ...b, 描述: (String(b.描述 || '').length > String(a.描述 || '').length ? b.描述 : a.描述) } : a));
       state.宿主.技能与称号.称号成就 = dedupeBy(state.宿主.技能与称号.称号成就, (s) => s && (s.id || s.名称));
     }
+    if (state.系统?.商店 && Array.isArray(state.系统.商店.背包)) {
+      state.系统.商店.背包 = mergeNamedList(state.系统.商店.背包, (item) => item?.名称, mergeBagOrEquipItem);
+    }
     const equip = state.系统?.记录?.装备档案;
-    state.系统.记录.装备档案 = dedupeBy(equip, (e) => e && (e.名称 || e.编号));
+    if (state.系统?.记录) {
+      state.系统.记录.装备档案 = mergeNamedList(equip, (e) => e?.名称 || e?.编号, mergeBagOrEquipItem);
+    }
     const timeline = state.系统?.记录?.改造时间线;
-    state.系统.记录.改造时间线 = dedupeBy(timeline, (t) => t && `${t.时间 || ''}|${t.部位 || ''}|${t.改造 || ''}`);
+    if (state.系统?.记录) {
+      state.系统.记录.改造时间线 = dedupeBy(timeline, (t) => t && `${t.时间 || ''}|${t.部位 || ''}|${t.改造 || t.项目 || ''}`);
+    }
     const shelf = state.系统?.商店?.货架;
-    state.系统.商店.货架 = dedupeBy(shelf, (item) => item && (item.编号 || item.名称));
+    if (state.系统?.商店) {
+      state.系统.商店.货架 = dedupeBy(shelf, (item) => item && (item.编号 || item.名称));
+    }
   } catch {}
   return state;
 }
@@ -5461,7 +5691,7 @@ function normalizeC1(raw) {
   return {
     启用: c.启用 !== false,
     自动: c.自动 !== false,
-    冷却秒: Math.min(30, Math.max(1, Number(c.冷却秒) || 4)),
+    冷却秒: Math.min(180, Math.max(1, Math.round(Number(c.冷却秒) || 10))),
     最后处理消息: String(c.最后处理消息 || ''),
     最后运行: String(c.最后运行 || ''),
     最后结果: String(c.最后结果 || '待命'),
@@ -5550,10 +5780,12 @@ function normalizeState(raw) {
   state.系统.投影模式 = normalizeTerminalMode(state.系统.投影模式);
   state.系统.投影自定义描述 = String(state.系统.投影自定义描述 || '');
   state.系统.开启骰子检定 = state.系统.开启骰子检定 !== false;
+  state.系统.允许侧车同步积分 = state.系统.允许侧车同步积分 !== false;
   state.系统.叙事设置 = isObject(state.系统.叙事设置) ? state.系统.叙事设置 : {};
   if (!['第三人称', '第二人称', '第一人称'].includes(state.系统.叙事设置.人称)) state.系统.叙事设置.人称 = '第三人称';
   if (!['light', 'standard', 'flagship', 'complete'].includes(state.系统.叙事设置.篇幅预设)) state.系统.叙事设置.篇幅预设 = 'standard';
   state.系统.叙事设置.启用四行动美化 = state.系统.叙事设置.启用四行动美化 !== false;
+  state.系统.叙事设置.防衣物参数复读 = state.系统.叙事设置.防衣物参数复读 !== false;
   state.系统.线索簿 = Array.isArray(state.系统.线索簿) ? state.系统.线索簿.map((c, idx) => ({
     id: String(c?.id || `clue-${idx}`),
     标题: String(c?.标题 || '未命名线索'),
@@ -5627,24 +5859,7 @@ function normalizeState(raw) {
   } : { 当前阶段: '和平日常', 锁死当前阶段: false, 下一阶段预设: '自由无干预', 节奏备注: '' };
   state.系统.接口设置 = normalizeApiSettings(state.系统.接口设置);
   state.宿主.性经验 ||= {};
-  if (!Array.isArray(state.宿主.性经验.统计项)) {
-    const se = state.宿主.性经验;
-    const keys = [
-      ['人数', '经历对象数', '人'], ['次数', '总性行为次数', '次'],
-      ['高潮次数', '高潮次数', '次'], ['性交次数', '性交次数', '次'],
-      ['中出次数', '中出次数', '次'], ['出轨性交次数', '出轨性交次数', '次'],
-      ['虫姦次数', '虫姦次数', '次'], ['兽姦次数', '兽姦次数', '次'],
-      ['出产次数', '出产次数', '次'], ['堕胎次数', '堕胎次数', '次'],
-      ['出产性交次数', '出产性交次数', '次'], ['堕胎性交次数', '堕胎性交次数', '次'],
-    ];
-    se.统计项 = keys.map(([k, label, unit], i) => ({
-      id: `st-auto-${i}`,
-      名称: label,
-      次数: Number(se[k]) || 0,
-      单位: unit,
-      说明: '',
-    }));
-  }
+  syncSexExpStats(state);
   if (!Array.isArray(state.宿主.性经验.性履历)) {
     const acts = ['接吻', '性交', '后庭', '手交', '口交', '乳交', '足交', '精浴', '颜射', '吞精', '中出', '后庭中出'];
     state.宿主.性经验.性履历 = acts.map((act, i) => ({
@@ -6012,6 +6227,97 @@ class Store {
 
     const working = clone(this.state);
     const rejected = [];
+    const touchedSexTopKeys = new Set();
+
+    const applyArrayAdd = (targetArr, basePath, rawVal) => {
+      let val = clone(rawVal);
+      if (basePath === '/系统/商店/背包' || basePath === '/系统/记录/装备档案') {
+        if (typeof val === 'string') val = { 名称: val.trim(), 类目: '其他', 数量: 1, 状态: '已佩戴', 描述: '' };
+        if (isObject(val) && val.名称) {
+          const idx = targetArr.findIndex((x) => isSameNamedItem(x?.名称, val.名称));
+          if (idx >= 0) {
+            targetArr[idx] = mergeBagOrEquipItem(targetArr[idx], val);
+            return;
+          }
+        }
+      } else if (basePath === '/系统/支线任务' && isObject(val)) {
+        const idx = targetArr.findIndex((x) => (val.编号 && x?.编号 === val.编号) || (val.标题 && isSameNamedItem(x?.标题, val.标题)));
+        if (idx >= 0) {
+          targetArr[idx] = { ...targetArr[idx], ...val };
+          return;
+        }
+      } else if (basePath === '/宿主/身体/纹身' || basePath === '/宿主/身体/烙印') {
+        if (typeof val === 'string') val = { 部位: '未指定', 图案: val.trim(), 状态: '永久', 描述: '' };
+        if (isObject(val)) {
+          val = {
+            部位: String(val.部位 || '未指定'),
+            图案: String(val.图案 || val.名称 || '纹身'),
+            状态: String(val.状态 || '永久'),
+            描述: String(val.描述 || ''),
+          };
+          const key = tattooMergeKey(val);
+          const idx = key ? targetArr.findIndex((x) => tattooMergeKey(x) === key) : -1;
+          if (idx >= 0) {
+            targetArr[idx] = {
+              ...targetArr[idx],
+              ...val,
+              描述: String(val.描述 || '').length > String(targetArr[idx]?.描述 || '').length ? val.描述 : (targetArr[idx]?.描述 || val.描述),
+            };
+            return;
+          }
+        }
+      } else if (basePath === '/宿主/身体/改造') {
+        if (typeof val === 'string') val = { 类型: '改造', 部位: '未指定', 名称: val.trim(), 状态: '生效中', 描述: '' };
+        if (isObject(val)) {
+          val = {
+            类型: String(val.类型 || '改造'),
+            部位: String(val.部位 || '未指定'),
+            名称: String(val.名称 || val.项目 || '身体改造'),
+            状态: String(val.状态 || '生效中'),
+            描述: String(val.描述 || val.效果 || ''),
+          };
+          const key = modMergeKey(val);
+          const idx = key ? targetArr.findIndex((x) => modMergeKey(x) === key) : -1;
+          if (idx >= 0) {
+            targetArr[idx] = { ...targetArr[idx], ...val };
+            return;
+          }
+        }
+      } else if (basePath === '/宿主/性癖/列表') {
+        if (typeof val === 'string') val = { 名称: val.trim(), 类别: '未分类', 等级: 1, 经验: 20, 描述: '' };
+        if (isObject(val) && val.名称) {
+          const idx = targetArr.findIndex((x) => isSameNamedItem(x?.名称, val.名称));
+          if (idx >= 0) {
+            targetArr[idx] = mergeFetishEntry(targetArr[idx], val, { addIncomingExp: true });
+            return;
+          }
+        }
+      } else if (basePath === '/宿主/性经验/关系物种' && isObject(val) && val.类别) {
+        const idx = targetArr.findIndex((x) => x && x.类别 === val.类别);
+        if (idx >= 0) {
+          targetArr[idx].次数 = Math.max(0, (Number(targetArr[idx].次数) || 0) + (Number(val.次数) || 1));
+          if (val.物种描述) targetArr[idx].物种描述 = String(val.物种描述);
+          return;
+        }
+      } else if (basePath === '/宿主/性经验/性履历' && isObject(val) && (val.行为 || val.项目)) {
+        const actName = String(val.行为 || val.项目);
+        const idx = targetArr.findIndex((x) => x && (x.行为 === actName || x.项目 === actName));
+        if (idx >= 0) {
+          const cur = targetArr[idx];
+          const hasFirst = Boolean(cur.第一次?.对象 || cur.第一次?.地点);
+          if (!hasFirst && isObject(val.第一次 || val.最近)) cur.第一次 = { ...(cur.第一次 || {}), ...(val.第一次 || val.最近) };
+          if (isObject(val.最近)) cur.最近 = { ...(cur.最近 || {}), ...val.最近 };
+          else if (val.对象 || val.地点 || val.描述) {
+            const snap = { 地点: String(val.地点 || ''), 对象: String(val.对象 || ''), 部位: String(val.部位 || ''), 描述: String(val.描述 || val.备注 || '') };
+            if (!hasFirst) cur.第一次 = snap;
+            cur.最近 = snap;
+          }
+          return;
+        }
+      }
+      targetArr.push(val);
+    };
+
     for (const op of ops) {
       try {
         const path = String(op?.path || '').trim();
@@ -6023,7 +6329,7 @@ class Store {
           rejected.push({ path, reason: '禁止整体替换顶层状态容器，请改写具体叶字段' });
           continue;
         }
-        if (/^\/系统\/(C1|C2|C3|投影模式|投影自定义描述|作弊模式|接口设置|自动注入物品事实|叙事设置|开启骰子检定)(\/|$)/.test(path)) {
+        if (/^\/系统\/(C1|C2|C3|投影模式|投影自定义描述|作弊模式|接口设置|自动注入物品事实|允许侧车同步积分|叙事设置|开启骰子检定)(\/|$)/.test(path)) {
           rejected.push({ path, reason: '控制与接口配置字段不可由侧车模型改写' });
           continue;
         }
@@ -6040,6 +6346,10 @@ class Store {
           continue;
         }
         const current = getPath(working, path);
+        const sexTopMatch = path.match(/^\/宿主\/性经验\/([^/]+)$/);
+        if (sexTopMatch && SEX_STAT_KEY_MAP.some(([k]) => k === sexTopMatch[1])) {
+          touchedSexTopKeys.add(sexTopMatch[1]);
+        }
         switch (op.op) {
           case 'replace':
           case 'set':
@@ -6048,18 +6358,23 @@ class Store {
           case 'delta': {
             const delta = Number(op.value);
             if (!Number.isFinite(delta)) throw new Error('delta 数值无效');
-            const base = Number(current) || 0;
-            if (!setPath(working, path, base + delta)) throw new Error('无法写入路径');
+            if (isObject(current) && Object.prototype.hasOwnProperty.call(current, '次数')) {
+              current.次数 = Math.max(0, (Number(current.次数) || 0) + delta);
+            } else {
+              const base = Number(current) || 0;
+              const nextVal = path === '/宿主/积分' || path.startsWith('/宿主/性经验/') ? Math.max(0, base + delta) : (base + delta);
+              if (!setPath(working, path, nextVal)) throw new Error('无法写入路径');
+            }
             break;
           }
           case 'add': {
             if (Array.isArray(current)) {
-              current.push(clone(op.value));
+              applyArrayAdd(current, path, op.value);
             } else if (path.endsWith('/-')) {
               const parentPath = path.slice(0, -2);
               const parent = getPath(working, parentPath);
               if (!Array.isArray(parent)) throw new Error('目标不是数组');
-              parent.push(clone(op.value));
+              applyArrayAdd(parent, parentPath, op.value);
             } else {
               throw new Error('add 目标不是数组');
             }
@@ -6067,11 +6382,20 @@ class Store {
           }
           case 'remove': {
             if (Array.isArray(current)) {
-              const value = op.value;
-              const index = typeof value === 'number'
-                ? value
-                : current.findIndex((item) => JSON.stringify(item) === JSON.stringify(value));
-              if (index >= 0) current.splice(index, 1);
+              const value = op.value !== undefined ? op.value : op.key;
+              let index = -1;
+              if (typeof value === 'number') {
+                index = value;
+              } else if (typeof value === 'string') {
+                index = current.findIndex((item) => {
+                  if (typeof item === 'string') return item === value || isSameNamedItem(item, value);
+                  if (!isObject(item)) return false;
+                  return item.id === value || item.编号 === value || isSameNamedItem(item.名称 || item.标题 || item.图案, value);
+                });
+              } else {
+                index = current.findIndex((item) => JSON.stringify(item) === JSON.stringify(value));
+              }
+              if (index >= 0 && index < current.length) current.splice(index, 1);
             } else if (isObject(current) && op.key) {
               delete current[op.key];
             } else {
@@ -6092,6 +6416,7 @@ class Store {
       return { ok: false, applied: 0, rejected };
     }
 
+    syncSexExpStats(working, touchedSexTopKeys);
     const prevState = this.state;
     if (snapshot) this.snapshot();
     this.state = dedupeState(working);
@@ -6105,7 +6430,7 @@ class Store {
   }
 }
 
-return { Store, normalizeState, normalizeApiSettings, dedupeState, getPath, setPath, saveGlobalApiSettings, loadGlobalApiSettings, listSavedChats, deleteSavedChat };
+return { Store, normalizeState, normalizeApiSettings, dedupeState, getPath, setPath, normalizeItemName, isSameNamedItem, SEX_STAT_KEY_MAP, syncSexExpStats, saveGlobalApiSettings, loadGlobalApiSettings, listSavedChats, deleteSavedChat };
 })();
 
 // ---- lib/sidecar.js ----
@@ -6135,9 +6460,10 @@ function themeSummary(state) {
 }
 
 function recordSummary(state) {
-  const timeline = (state.系统?.记录?.改造时间线 || []).slice(-4).map((t) => `${t.时间 || ''} ${t.部位 || ''} ${t.改造 || ''} ${t.状态 || ''}`);
-  const equip = (state.系统?.记录?.装备档案 || []).slice(-6).map((e) => `${e.名称 || ''}｜${e.状态 || ''}`);
-  return `改造:\n${timeline.join('\n') || '无'}\n装备:\n${equip.join('\n') || '无'}`;
+  const timeline = (state.系统?.记录?.改造时间线 || []).slice(-4).map((t) => `${t.时间 || ''} ${t.部位 || ''} ${t.改造 || t.项目 || ''} ${t.状态 || ''}`);
+  const equip = (state.系统?.记录?.装备档案 || []).slice(-8).map((e) => `${e.名称 || ''}｜${e.状态 || ''}`);
+  const bag = (state.系统?.商店?.背包 || []).slice(0, 30).map((b) => `${b.名称 || ''}(${b.状态 || '未装备'})`);
+  return `背包已有物品(${(state.系统?.商店?.背包 || []).length}): ${bag.join('、') || '无'}\n改造:\n${timeline.join('\n') || '无'}\n装备:\n${equip.join('\n') || '无'}`;
 }
 
 function buildFactBlock(state) {
@@ -6150,8 +6476,14 @@ function buildFactBlock(state) {
   const rep = social.风评 || {};
   const npcs = social.人物列表 || host.关系?.人物列表 || [];
   const people = npcs.slice(0, 8).map((p) => `${p.人物 || '?'}(${p.重要度 || '重要'}${p.在场 ? '/在场' : '/不在场'}/好感${p.好感 ?? '?'}${p.锁定 ? '/锁定' : ''})`).join('；');
-  const fetishes = (host.性癖?.列表 || []).slice(0, 8).map((f) => `${f.名称}Lv${f.等级 ?? 0}(exp${f.经验 ?? 0})`).join('、');
-  const species = (host.性经验?.关系物种 || []).map((s) => `${s.类别}×${s.次数 ?? 0}`).join('；');
+  const fetishes = (host.性癖?.列表 || []).slice(0, 10).map((f) => `${f.名称}Lv${f.等级 ?? 0}(exp${f.经验 ?? 0})`).join('、');
+  const se = host.性经验 || {};
+  const species = (se.关系物种 || []).map((s) => `${s.类别}×${s.次数 ?? 0}`).join('；');
+  const actEntries = Object.entries(se.行为 || {})
+    .map(([k, v]) => [k, typeof v === 'object' && v !== null ? Number(v.次数) || 0 : Number(v) || 0])
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${k}×${n}`)
+    .join('、');
   const parts = Object.entries(body.部位 || {}).map(([name, p]) => `${name}${p?.开发度 ?? p?.闭合度 ?? '?'}`).join('、');
   const u = body.子宫 || {};
   const power = host.战力 || {};
@@ -6159,33 +6491,42 @@ function buildFactBlock(state) {
   const enc = world.当前遭遇 || {};
   const stageEng = world.剧情引擎 || {};
   const hypnos = (body.催眠 || []).slice(0, 6).map((h) => `${h.词条名 || h.类型 || '暗示'}(${h.层级 || '低阶'}/强度${h.强度 ?? 0})`).join('、');
+  const tattoos = (body.纹身 || []).slice(0, 6).map((x) => (typeof x === 'string' ? x : `${x.部位 || ''}:${x.图案 || x.名称 || ''}`)).join('、');
+  const brands = (body.烙印 || []).slice(0, 6).map((x) => (typeof x === 'string' ? x : `${x.部位 || ''}:${x.图案 || x.名称 || ''}`)).join('、');
+  const mods = (body.改造 || []).slice(0, 6).map((x) => (typeof x === 'string' ? x : `${x.部位 || ''}:${x.名称 || x.项目 || x.类型 || ''}`)).join('、');
   const pendingClues = (state.系统?.线索簿 || []).filter((c) => c.状态 === '待探索').slice(0, 6).map((c) => c.标题).join('、');
+  const sideTasks = (state.系统?.支线任务 || []).slice(0, 6).map((t) => `${t.编号 || ''} ${t.标题 || ''}`.trim()).join('；');
   const sk = host.技能与称号 || {};
   const normSkills = (sk.常规技能 || []).map((s) => (typeof s === 'object' ? `${s.名称}(${s.等级 || 'Lv.1'})` : String(s))).join('、');
   const eroticSkills = (sk.色情技能 || []).map((s) => (typeof s === 'object' ? `${s.名称}(${s.等级 || 'Lv.1'})` : String(s))).join('、');
   const titles = (sk.称号成就 || []).map((s) => (typeof s === 'object' ? s.名称 : String(s))).join('、');
   const cup = data.基础?.罩杯 || data.罩杯 || body.罩杯 || '?';
+  const mainTask = state.系统?.主线任务;
+  const mainTaskLine = mainTask && (mainTask.标题 || mainTask.编号)
+    ? `${mainTask.编号 || ''} ${mainTask.标题 || ''}｜目标:${clip(mainTask.目标 || '', 40)}｜奖励:${mainTask.奖励 || ''}`
+    : '无';
   const text = [
     `时间 ${world.时间 || '?'}｜地点 ${world.地点 || '?'}｜环境 ${world.环境 || '?'}｜世界观 幻想:${world.幻想模式 || '关闭'}/色情值${world.色情值 ?? 15}${world.色情值锁定 !== false ? '(锁定)' : '(可演化)'}｜剧情阶段 ${stageEng.当前阶段 || '和平日常'}${stageEng.锁死当前阶段 ? '(已锁死)' : ''}`,
-    `终端 ${state.系统?.名称 || '沙盒终端'}（${state.系统?.投影模式 || '纯终端'}）｜宿主 ${host.姓名 || '未建档'}｜${host.性别 || '?'}｜${host.种族 || '人类'}｜${host.年龄 || '?'}岁｜Lv.${host.等级 ?? '?'}｜积分 ${host.积分 ?? '?'}｜锚点:${career.当前锚点状态 || '日常'}`,
+    `终端 ${state.系统?.名称 || '沙盒终端'}（${state.系统?.投影模式 || '纯终端'}）｜宿主 ${host.姓名 || '未建档'}｜${host.性别 || '?'}｜${host.种族 || '人类'}｜${host.年龄 || '?'}岁｜Lv.${host.等级 ?? '?'}｜积分 ${host.积分 ?? 0}｜锚点:${career.当前锚点状态 || '日常'}`,
     `状态 体力${host.体力 ?? '?'}/魔力${host.魔力 ?? 0}/精神${host.精神 ?? '?'}｜战力 ${power.基础强度 ?? 60}(${power.战斗姿态 || '非战斗'})`,
     `性格 善恶${host.性格?.善恶值 ?? '?'}/淫乱${host.性格?.淫乱度 ?? '?'}/堕落${host.性格?.堕落度 ?? '?'}`,
     `身体 ${data.基础?.身高 || data.身高 || '?'}cm/${data.基础?.体重 || data.体重 || '?'}kg/${cup}｜部位 ${parts || '无'}｜子宫 ${u.阶段 || '未孕'} ${u.当前内容量 ?? 0}/${u.容量 ?? 500}ml`,
-    `催眠 ${hypnos || '无'}｜待探索线索 ${pendingClues || '无'}`,
+    `纹身 [${tattoos || '无'}]｜烙印 [${brands || '无'}]｜改造 [${mods || '无'}]｜催眠 [${hypnos || '无'}]`,
+    `主线 ${mainTaskLine}｜支线 [${sideTasks || '无'}]｜待探索线索 [${pendingClues || '无'}]`,
     enc.激活 ? `当前遭遇 ${enc.名称 || '未命名'}(Lv.${enc.威胁等级 ?? 1}/韧性${enc.敌方韧性 ?? 100}/脱困${enc.脱困进度 ?? 0}%)` : '',
     `服装 ${JSON.stringify(cloth.服装 || {})}｜饰品 ${JSON.stringify(cloth.饰品 || {})}｜玩具 ${JSON.stringify(cloth.玩具 || {})}`,
     `技能 常规:[${normSkills || '无'}]｜色情:[${eroticSkills || '无'}]｜称号:[${titles || '无'}]`,
     `社交在场与人物 ${people || '无'}`,
     `风评 表[${rep.表世界?.身份标签 || '未记录'}]曝光${rep.表世界?.曝光度 ?? 0}｜里[${rep.里世界?.暗面代号 || '无'}]名${rep.里世界?.知名度 ?? 0}｜掉马${rep.掉马风险 ?? 0}`,
-    `性癖 ${fetishes || '无'}｜关系物种 ${species || '无'}`,
+    `性经验 人数${se.人数 ?? 0}/总次${se.次数 ?? 0}/高潮${se.高潮次数 ?? 0}/性交${se.性交次数 ?? 0}/中出${se.中出次数 ?? 0}｜行为[${actEntries || '无'}]｜关系物种 ${species || '无'}`,
+    `性癖 ${fetishes || '无'}`,
     `主题\n${themeSummary(state)}`,
     `记录\n${recordSummary(state)}`,
-    `主线 ${state.系统?.主线任务?.编号 || ''} ${state.系统?.主线任务?.标题 || ''}`,
   ].filter(Boolean);
   return clip(text.join('\n'), MAX_FACT_CHARS);
 }
 
-function buildSidecarPrompt(state, messages, { mode = 'manual', turn = 0 } = {}) {
+function buildSidecarPrompt(state, messages, { mode = 'manual', turn = 0, allowStoryPoints = true } = {}) {
   const facts = buildFactBlock(state);
   const recent = (messages || [])
     .filter((m) => m && !m.is_system && m.mes)
@@ -6196,25 +6537,37 @@ function buildSidecarPrompt(state, messages, { mode = 'manual', turn = 0 } = {})
     })
     .join('\n');
   const recentClipped = clip(recent, MAX_MESSAGE_CHARS);
+  const pointsLine = allowStoryPoints
+    ? '- 积分变动（重要）：仅当正文或【沙盒终端】回执明确奖励/扣除任务积分时，对 /宿主/积分 使用 op:"delta"（正/负整数，必须附原文依据如 "主线奖励+200积分"）；仅当正文明确写出 "总积分：N" 或 "当前积分：N" 且与当前积分不同时才可用 op:"set" 校准余额。绝不重复扣除已在【已完成回执】结算过的商城购买！'
+    : '- 积分保护：禁止改写 /宿主/积分。';
   return [
     '你是角色卡的“语义状态记录员”，只负责把最近对话中已明确发生且有原文依据的变化写成 JSON 候选数组。',
     '不要写正文，不要编造未发生的剧情；没有变化就返回 []。',
     '每条候选对象格式：{ "op": "replace|set|delta|add|remove", "path": "/宿主|系统|世界/...", "value": ..., "confidence": 0.0~1.0, "evidence": "20字内原文依据" }。',
     '【合法路径与操作规范（严禁对字符串/数字叶子节点使用 add）】',
-    '- 字符串/数值叶子（用 set 或 delta）：/世界/时间、/世界/地点、/世界/环境、/宿主/姓名、/宿主/身份、/宿主/外貌、/宿主/体力、/宿主/魔力、/宿主/精神、/宿主/职业状态/表侧职业、/宿主/职业状态/里侧职业、/宿主/职业状态/当前锚点状态、/宿主/衣饰/服装/{发型|胸罩|上衣|内裤|下装|袜子|鞋子}、/宿主/衣饰/饰品/{头部|脖颈|左臂|右臂|腰部|左腿|右腿}、/宿主/衣饰/穿孔/*、/宿主/衣饰/玩具/*',
+    '- 字符串/数值/任务对象（用 set 或 delta）：/世界/时间、/世界/地点、/世界/环境、/宿主/姓名、/宿主/身份、/宿主/外貌、/宿主/体力、/宿主/魔力、/宿主/精神、/宿主/积分（按下方积分规则）、/宿主/职业状态/表侧职业、/宿主/职业状态/里侧职业、/宿主/职业状态/当前锚点状态、/宿主/衣饰/服装/{发型|胸罩|上衣|内裤|下装|袜子|鞋子}、/宿主/衣饰/饰品/{头部|脖颈|左臂|右臂|腰部|左腿|右腿}、/宿主/衣饰/穿孔/*、/宿主/衣饰/玩具/*',
+    '- 主线任务（op:"set"，已完成归档后可设 null）：/系统/主线任务 -> {"编号":"T-001","标题":"...","时限":"24小时","目标":"...","判定":"...","奖励":"200 积分","惩罚":"..."}',
+    '- 性经验计数（全部使用 op:"delta" 正整数）：/宿主/性经验/人数、/宿主/性经验/次数、/宿主/性经验/高潮次数、/宿主/性经验/性交次数、/宿主/性经验/中出次数、/宿主/性经验/出轨性交次数、/宿主/性经验/虫姦次数、/宿主/性经验/兽姦次数、/宿主/性经验/出产次数、/宿主/性经验/堕胎次数、/宿主/性经验/出产性交次数、/宿主/性经验/堕胎性交次数、/宿主/性经验/行为/<接吻|口交|乳交|手交|足交|颜射|精浴|吞精|肛交|小穴性交|潮吹|泌乳>',
     '- 数组容器（新增条目才用 op:"add"，value 必须为完整对象，勿加 /- 后缀）：',
+    '  * /系统/支线任务 -> {"编号":"S-001","标题":"...","时限":"...","目标":"...","奖励":"150 积分","惩罚":"..."}（完成可用 op:"remove" key:"S-001" 并 add 到 /系统/过往任务）',
+    '  * /系统/过往任务 -> {"编号":"T-001","标题":"...","类型":"主线|支线","结局":"已完成","奖惩摘要":"+200积分"}',
     '  * /宿主/技能与称号/常规技能 -> {"名称":"初级马匹驯化","等级":"Lv.1","类别":"常规","描述":"..."}',
     '  * /宿主/技能与称号/色情技能 -> {"名称":"...","等级":"Lv.1","关联":"...","描述":"..."}',
     '  * /宿主/技能与称号/称号成就 -> {"名称":"...","品质":"常规","佩戴":false,"来源":"...","效果":"..."}',
     '  * /宿主/社交/人物列表 -> {"人物":"马库斯","身份":"外城防务重装教官","重要度":"重要","在场":true,"好感":10,"支配":55,"疑虑":20,"描述":"..."}',
-    '  * /宿主/性癖/列表 -> {"名称":"...","类别":"...","等级":1,"经验":20,"描述":"..."}',
+    '  * /宿主/性癖/列表 -> {"名称":"...","类别":"...","等级":1,"经验":20,"觉醒癖好":"...","描述":"..."}（同名性癖会自动合并累加经验与升级，勿漏填）',
+    '  * /宿主/性经验/关系物种 -> {"类别":"人形生物|动物|虫类|触手|魔物","次数":1}；/宿主/性经验/性履历 -> {"行为":"...","对象":"...","地点":"...","部位":"...","描述":"..."}',
+    '  * /宿主/身体/纹身 -> {"部位":"腰侧","图案":"黑桃纹身","状态":"永久","描述":"..."}',
+    '  * /宿主/身体/烙印 -> {"部位":"小腹","图案":"...","状态":"永久","描述":"..."}',
+    '  * /宿主/身体/改造 -> {"类型":"改造","部位":"...","名称":"...","状态":"生效中","描述":"..."}；/系统/记录/改造时间线 -> {"时间":"...","部位":"...","项目":"...","效果":"..."}',
     '  * /宿主/身体/催眠 -> {"层级":"低阶|中阶|高阶","媒介":"...","词条名":"...","激发口令":"...","强度":40,"持续":"...","解除条件":"..."}',
     '  * /系统/线索簿 -> {"标题":"...","地点":"...","摘要":"...","状态":"待探索"}',
-    '  * /系统/商店/背包 -> {"名称":"...","类目":"饰品","数量":1,"状态":"已佩戴","描述":"..."}',
+    '  * /系统/商店/背包 -> {"名称":"...","类目":"饰品","数量":1,"状态":"已佩戴","描述":"..."}（先核对上方【背包已有物品】，同物切勿重复 add！若已有只是佩戴状态变化或微调，请沿用完全相同的原名）',
+    pointsLine,
     '性格三轴校准：纯爱伴侣间的热情索求、高频亲密与高潮只升 /宿主/性格/淫乱度，严禁误加 堕落度；仅发生背德、羞耻破防、露出/公用/异种顺从时才提升 /宿主/性格/堕落度。',
     '防路人膨胀原则：仅收录会长期反复出场的关键人物进 /宿主/社交/人物列表（可附带 种族/里身份/外貌/性格口癖/关系阶段 与 关键事件），单次路人、一次性敌人或群演严禁入表；不得覆盖已标记 锁定=true 的人物。',
-    '多规则联动捕获：1) 战斗/受制/自控交锋同步更新 /宿主/体力、/宿主/魔力、/宿主/战力、/宿主/职业状态/当前锚点状态 与 /世界/当前遭遇；2) 三阶催眠写入 /宿主/身体/催眠，注意“泌乳诱导”属生理机制严禁归入催眠；3) 跨物种出轨、出产性交、堕胎性交需联动累加 /宿主/性经验 对应字段（出轨性交次数/出产次数/堕胎次数/出产性交次数/堕胎性交次数）、子宫与掉马风险；4) 性癖首次升至 Lv.3 时，总结一句 25–45 字日常条件反射习惯写入该性癖的 觉醒癖好 与 三态切片；5) 正文新出现的未探索传闻/支线钩子写入 /系统/线索簿，新触发剧情主题线（如 magical_girl/dragon_wife/horse_wife）可动态注册到 /系统/主题线 与 /系统/激活主题线。',
-    '世界风气与保护约束：物种大类仅限 人形生物/动物/虫类/触手/魔物；若 /世界/色情值锁定=false，仅在大范围社会传播事件后可提议 +1~+5 修改 /世界/色情值；禁止改写积分、作弊模式、幻想模式、色情值锁定、投影模式、叙事设置、开启骰子检定、C1/C2/C3 或接口设置；若剧情阶段锁开启，严禁改动 /世界/剧情引擎。',
+    '多规则联动捕获：1) 正文/终端发出或结算了新任务时，同步更新 /系统/主线任务 或 /系统/支线任务；2) 发生性接触/高潮/性行为时，除性癖外务必同步 delta /宿主/性经验/次数、性交次数、高潮次数 与 /宿主/性经验/行为/*；3) 正文出现纹身/烙印/永久改造时，务必按上方结构写入 /宿主/身体/纹身|烙印|改造；4) 战斗/受制/自控交锋同步更新体力/魔力/战力与当前遭遇；5) 三阶催眠写入 /宿主/身体/催眠（“泌乳诱导”属生理改造严禁归入催眠）；6) 性癖升至 Lv.3 时总结日常条件反射写入 觉醒癖好 与 三态切片；7) 传闻钩子入 /系统/线索簿。',
+    '世界风气与保护约束：物种大类仅限 人形生物/动物/虫类/触手/魔物；若 /世界/色情值锁定=false，仅在大范围社会传播事件后可提议 +1~+5 修改 /世界/色情值；禁止改写作弊模式、幻想模式、色情值锁定、投影模式、叙事设置、开启骰子检定、C1/C2/C3 或接口设置；若剧情阶段锁开启，严禁改动 /世界/剧情引擎。',
     '输出纯 JSON 数组，不要 markdown 代码围栏，不要解释，确保 JSON 字符串完整闭合（每条字符串控制在 60 字以内，防截断）。',
     mode === 'auto'
       ? '自动补记：只提取最新一轮角色回复中新增的可验证变化，勿重复旧回合累计。'
@@ -6338,9 +6691,38 @@ const PATH_ALIASES = [
   [/^\/宿主\/(称号|称号成就)(\/-)?$/, '/宿主/技能与称号/称号成就'],
   [/^\/宿主\/(背包|物品)(\/-)?$/, '/系统/商店/背包'],
   [/^\/宿主\/关系\/人物列表(\/-)?$/, '/宿主/社交/人物列表'],
+  [/^\/宿主\/主线任务(\/-)?$|^\/系统\/任务\/主线(\/-)?$/, '/系统/主线任务'],
+  [/^\/宿主\/支线任务(\/-)?$|^\/系统\/任务\/支线(\/-)?$/, '/系统/支线任务'],
+  [/^\/(?:宿主\/(?:身体\/)?|系统\/记录\/)纹身(\/-)?$/, '/宿主/身体/纹身'],
+  [/^\/(?:宿主\/(?:身体\/)?|系统\/记录\/)烙印(\/-)?$/, '/宿主/身体/烙印'],
+  [/^\/(?:宿主\/(?:身体\/)?|系统\/记录\/)改造(\/-)?$/, '/宿主/身体/改造'],
+  [/^\/宿主\/性癖(\/-)?$/, '/宿主/性癖/列表'],
 ];
 
-function normalizeArrayItem(path, value) {
+const ARRAY_ADD_CONTAINERS = new Set([
+  '/系统/支线任务',
+  '/系统/过往任务',
+  '/系统/线索簿',
+  '/系统/商店/背包',
+  '/系统/记录/装备档案',
+  '/系统/记录/改造时间线',
+  '/宿主/身体/纹身',
+  '/宿主/身体/烙印',
+  '/宿主/身体/改造',
+  '/宿主/身体/催眠',
+  '/宿主/性癖/列表',
+  '/宿主/技能与称号/常规技能',
+  '/宿主/技能与称号/色情技能',
+  '/宿主/技能与称号/称号成就',
+  '/宿主/社交/人物列表',
+]);
+
+const SEX_STAT_ALIAS_MAP = {
+  经历对象数: '人数',
+  总性行为次数: '次数',
+};
+
+function normalizeArrayItem(path, value, currentState = null) {
   if (path === '/宿主/技能与称号/常规技能') {
     if (typeof value === 'string') return { 名称: value.trim(), 等级: 'Lv.1', 类别: '常规', 描述: '' };
     if (value && typeof value === 'object') {
@@ -6390,6 +6772,86 @@ function normalizeArrayItem(path, value) {
       状态: value.状态 || '待探索',
     };
   }
+  if (path === '/系统/支线任务') {
+    if (typeof value === 'string') return { 编号: `S-${Date.now().toString(36).slice(-4)}`, 标题: value.trim(), 时限: '', 目标: value.trim(), 奖励: '', 惩罚: '' };
+    if (value && typeof value === 'object') {
+      return {
+        ...value,
+        编号: String(value.编号 || value.id || `S-${Date.now().toString(36).slice(-4)}`),
+        标题: String(value.标题 || value.名称 || value.title || '支线任务'),
+        时限: String(value.时限 || ''),
+        目标: String(value.目标 || value.描述 || value.goal || ''),
+        奖励: String(value.奖励 || value.reward || ''),
+        惩罚: String(value.惩罚 || value.penalty || ''),
+      };
+    }
+  }
+  if (path === '/系统/过往任务' && value && typeof value === 'object') {
+    return {
+      ...value,
+      编号: String(value.编号 || ''),
+      标题: String(value.标题 || value.名称 || '已归档任务'),
+      类型: String(value.类型 || '支线'),
+      结局: ['已完成', '部分完成', '失败', '放弃'].includes(value.结局 || value.结果) ? (value.结局 || value.结果) : '已完成',
+      奖惩摘要: String(value.奖惩摘要 || value.奖励 || ''),
+    };
+  }
+  if (path === '/宿主/身体/纹身' || path === '/宿主/身体/烙印') {
+    if (typeof value === 'string') return { 部位: '未指定', 图案: value.trim(), 状态: '永久', 描述: '' };
+    if (value && typeof value === 'object') {
+      return {
+        ...value,
+        部位: String(value.部位 || value.位置 || value.part || '未指定'),
+        图案: String(value.图案 || value.名称 || value.纹样 || value.title || '纹身'),
+        状态: String(value.状态 || '永久'),
+        描述: String(value.描述 || value.说明 || value.desc || ''),
+      };
+    }
+  }
+  if (path === '/宿主/身体/改造') {
+    if (typeof value === 'string') return { 类型: '改造', 部位: '未指定', 名称: value.trim(), 状态: '生效中', 描述: '' };
+    if (value && typeof value === 'object') {
+      return {
+        ...value,
+        类型: String(value.类型 || '改造'),
+        部位: String(value.部位 || value.位置 || '未指定'),
+        名称: String(value.名称 || value.项目 || value.改造 || '身体改造'),
+        状态: String(value.状态 || '生效中'),
+        描述: String(value.描述 || value.效果 || ''),
+      };
+    }
+  }
+  if (path === '/宿主/性癖/列表') {
+    if (typeof value === 'string') return { 名称: value.trim(), 类别: '未分类', 等级: 1, 经验: 20, 觉醒癖好: '', 描述: '' };
+    if (value && typeof value === 'object') {
+      return {
+        ...value,
+        名称: String(value.名称 || value.name || value.性癖 || '未命名性癖'),
+        类别: String(value.类别 || '未分类'),
+        等级: Math.max(0, Math.min(5, Number(value.等级) || 1)),
+        经验: Math.max(0, Number(value.经验) || 20),
+        描述: String(value.描述 || value.desc || ''),
+        觉醒癖好: String(value.觉醒癖好 || ''),
+      };
+    }
+  }
+  if (path === '/系统/商店/背包' || path === '/系统/记录/装备档案') {
+    if (typeof value === 'string') value = { 名称: value.trim(), 类目: '其他', 数量: 1, 状态: '已佩戴', 描述: '' };
+    if (value && typeof value === 'object') {
+      let itemName = String(value.名称 || value.name || value.物品名 || '未命名物品').trim();
+      const bag = currentState?.系统?.商店?.背包 || [];
+      const existing = bag.find((b) => isSameNamedItem(b?.名称, itemName));
+      if (existing?.名称) itemName = existing.名称;
+      return {
+        ...value,
+        名称: itemName,
+        类目: String(value.类目 || value.类型 || '其他'),
+        数量: Math.max(1, Number(value.数量) || 1),
+        状态: String(value.状态 || '已佩戴'),
+        描述: String(value.描述 || value.备注 || ''),
+      };
+    }
+  }
   return value;
 }
 
@@ -6405,22 +6867,47 @@ function normalizeSidecarOp(raw, currentState = null) {
       break;
     }
   }
+  const statMatch = path.match(/^\/宿主\/性经验\/统计项\/([^/]+)$/);
+  if (statMatch) {
+    const statKey = SEX_STAT_ALIAS_MAP[statMatch[1]] || statMatch[1];
+    path = `/宿主/性经验/${statKey}`;
+  }
+  if (/^\/系统\/积分$/.test(path)) {
+    path = '/宿主/积分';
+  }
   if (path.endsWith('/-')) {
     const base = path.slice(0, -2);
-    if (!currentState || Array.isArray(getPath(currentState, base))) {
+    if (!currentState || Array.isArray(getPath(currentState, base)) || ARRAY_ADD_CONTAINERS.has(base)) {
       path = base;
     }
+  }
+
+  if (path === '/系统/主线任务' && value && typeof value === 'object') {
+    value = {
+      编号: String(value.编号 || value.id || 'T-MAIN'),
+      标题: String(value.标题 || value.名称 || value.title || '主线任务'),
+      时限: String(value.时限 || ''),
+      目标: String(value.目标 || value.描述 || value.goal || ''),
+      判定: String(value.判定 || ''),
+      奖励: String(value.奖励 || value.reward || ''),
+      惩罚: String(value.惩罚 || value.penalty || ''),
+    };
+    if (op === 'add') op = 'set';
+  }
+
+  if (ARRAY_ADD_CONTAINERS.has(path) && (op === 'set' || op === 'replace') && !Array.isArray(value) && value != null) {
+    op = 'add';
   }
 
   const isWearableLeaf = /^\/宿主\/衣饰\/(服装|饰品|穿孔|玩具)\/[^/]+$/.test(path);
   const existingTarget = currentState ? getPath(currentState, path) : undefined;
   const isPrimitiveVal = value == null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
-  if (op === 'add' && isPrimitiveVal && (isWearableLeaf || (existingTarget !== undefined && !Array.isArray(existingTarget) && typeof existingTarget !== 'object'))) {
+  if (op === 'add' && isPrimitiveVal && !ARRAY_ADD_CONTAINERS.has(path) && (isWearableLeaf || (existingTarget !== undefined && !Array.isArray(existingTarget) && typeof existingTarget !== 'object'))) {
     op = 'set';
   }
 
   if (op === 'add') {
-    value = normalizeArrayItem(path, value);
+    value = normalizeArrayItem(path, value, currentState);
   }
 
   return {
@@ -6433,7 +6920,7 @@ function normalizeSidecarOp(raw, currentState = null) {
 
 const BLOCKED_PATHS = [
   /^\/(宿主|系统|世界)\/?$/,
-  /^\/系统\/(C1|C2|C3|投影模式|投影自定义描述|作弊模式|接口设置|自动注入物品事实|叙事设置|开启骰子检定)(\/|$)/,
+  /^\/系统\/(C1|C2|C3|投影模式|投影自定义描述|作弊模式|接口设置|自动注入物品事实|允许侧车同步积分|叙事设置|开启骰子检定)(\/|$)/,
   /^\/世界\/(幻想模式|色情值锁定)(\/|$)/,
 ];
 
@@ -6501,9 +6988,36 @@ function validateCandidates(candidates, { minConfidence = 0.65, blockCurrency = 
   for (const item of list.slice(0, 40)) {
     const raw = normalizeSidecarOp(item, currentState);
     const path = String(raw?.path || '');
+    const evidenceText = String(raw?.evidence || '').trim();
     let reason = opRejectionReason(raw, currentState);
-    if (!reason && blockCurrency && /^\/(系统|宿主)\/积分$/.test(path)) {
-      reason = '货币积分需由系统任务/商店规则结算，侧车候选不得直接改分';
+    let currencyReviewReason = '';
+    if (!reason && /^\/(系统|宿主)\/积分$/.test(path)) {
+      if (blockCurrency) {
+        reason = '货币积分需由系统任务/商店规则结算，侧车候选不得直接改分';
+      } else if (!evidenceText) {
+        reason = '积分变动缺少明确原文依据 evidence';
+      } else if (/已完成回执|已在插件商店|商店兑换扣减/.test(evidenceText)) {
+        reason = '商店购买已在指令舱回执中扣分，侧车不得重复扣分';
+      } else if (raw.op === 'delta') {
+        const dv = Number(raw.value);
+        if (!Number.isFinite(dv) || dv < -2000 || dv > 5000) {
+          reason = '单次积分 delta 超出安全区间 (-2000 ~ +5000)';
+        } else if (Math.abs(dv) > 1500) {
+          currencyReviewReason = `大额积分变动 (${dv > 0 ? `+${dv}` : dv})，待人工确认`;
+        }
+      } else if (raw.op === 'set' || raw.op === 'replace') {
+        const sv = Number(raw.value);
+        if (!Number.isFinite(sv) || sv < 0 || !/总积分|积分余额|当前积分|剩余积分/.test(evidenceText)) {
+          reason = '直接覆盖积分仅限原文明确报出“总积分/当前积分”时使用，常规奖励请用 delta';
+        } else {
+          const curPts = Number(currentState?.宿主?.积分) || 0;
+          if (Math.abs(sv - curPts) > 2000) {
+            currencyReviewReason = `积分直接校对 (${curPts} -> ${sv}) 差异较大，待人工确认`;
+          }
+        }
+      } else {
+        reason = '积分字段仅支持 delta 或明确余额校对 set';
+      }
     }
     if (!reason && currentState && raw.op === 'add') {
       const targetVal = path.endsWith('/-') ? getPath(currentState, path.slice(0, -2)) : getPath(currentState, path);
@@ -6523,7 +7037,7 @@ function validateCandidates(candidates, { minConfidence = 0.65, blockCurrency = 
     }
     const hasConf = raw?.confidence !== undefined && raw?.confidence !== null;
     const conf = hasConf ? Number(raw.confidence) : 0.85;
-    const evidence = String(raw?.evidence || '').trim();
+    const evidence = evidenceText;
     const cleanOp = {
       op: raw.op,
       path,
@@ -6536,7 +7050,10 @@ function validateCandidates(candidates, { minConfidence = 0.65, blockCurrency = 
       evidence,
       reviewReason: '',
     };
-    if (!Number.isFinite(conf) || conf < minConfidence) {
+    if (currencyReviewReason) {
+      candidateItem.reviewReason = currencyReviewReason;
+      needsReview.push(candidateItem);
+    } else if (!Number.isFinite(conf) || conf < minConfidence) {
       candidateItem.reviewReason = `置信度偏低 (${Number.isFinite(conf) ? conf.toFixed(2) : '?' } < ${minConfidence})`;
       needsReview.push(candidateItem);
     } else if (!evidence && raw?.confidence !== undefined) {
@@ -6612,8 +7129,9 @@ async function runSidecar({
   if (host.isGenerating?.()) throw new Error('正文正在生成，稍后再同步');
   const messages = host.messages?.() || [];
   const turn = messages.length;
+  const allowStoryPoints = store?.state?.系统?.允许侧车同步积分 !== false;
   const systemPrompt = '你是严谨的结构化状态抽取器，仅输出 JSON，不续写剧情。';
-  const prompt = buildSidecarPrompt(store.state, messages, { mode, turn });
+  const prompt = buildSidecarPrompt(store.state, messages, { mode, turn, allowStoryPoints });
   const effectiveApi = apiSettings || store.state?.系统?.接口设置;
   const maxVarTokens = Math.min(32768, Math.max(8192, Number(effectiveApi?.变量API?.maxTokens) || 8192));
   let routed;
@@ -6678,7 +7196,10 @@ async function runSidecar({
   }
 
   if (candidateMode) {
-    const checked = validateCandidates(parsed.candidates, { currentState: store.state });
+    const checked = validateCandidates(parsed.candidates, {
+      currentState: store.state,
+      blockCurrency: !allowStoryPoints,
+    });
     const applyList = checked.ready.map(({ op, path, value, key }) => ({
       op,
       path,
@@ -7424,8 +7945,37 @@ function renderBody(state, ui) {
   const anomalyHtml = Array.isArray(anomaly) && anomaly.length
     ? anomaly.map((x) => `<div class="hq-record"><b>${esc(x.名称 || x.类型 || '异常')}</b><span>${esc([x.描述, x.持续, x.来源].filter(Boolean).join(' · '))}</span></div>`).join('')
     : '<p class="hq-muted">当前没有异常状态</p>';
-  const tattooRows = (list, kind) => arr(list).map((x) => `<div class="hq-record"><b>${esc(x.部位 || '未记录部位')} · ${esc(x.图案 || kind)}</b><span>${esc([x.描述, x.状态].filter(Boolean).join(' · ') || '未记录')}</span></div>`).join('');
-  const changeRows = arr(b.改造).map((x) => `<div class="hq-record"><b>${esc(x.类型 || '改造')} · ${esc(x.部位 || '')}</b><span>${esc([x.名称, x.描述, x.状态].filter(Boolean).join(' · ') || '未记录')}</span></div>`).join('');
+  const renderModAddForm = (kind) => (ui?.addingBodyMod === kind
+    ? `<div class="hq-inline-form">
+        <div class="hq-form-grid">
+          <label>部位<input data-field="body-mod-part" placeholder="例：腰侧 / 小腹 / 乳房" value="${esc(ui?.newBodyModPart || '')}"></label>
+          <label>${kind === '改造' ? '改造名称' : '图案 / 名称'}<input data-field="body-mod-name" placeholder="例：${kind === '改造' ? '敏感神经增幅器' : '黑桃皇后纹身'}" value="${esc(ui?.newBodyModName || '')}"></label>
+          <label>状态<input data-field="body-mod-status" placeholder="例：${kind === '改造' ? '生效中' : '永久'}" value="${esc(ui?.newBodyModStatus || (kind === '改造' ? '生效中' : '永久'))}"></label>
+        </div>
+        <label class="hq-field"><span>详细效果 / 描述</span><input data-field="body-mod-desc" placeholder="简述外观细节或生理影响…" value="${esc(ui?.newBodyModDesc || '')}"></label>
+        <div class="hq-c1-controls"><button class="hq-btn hq-btn-xs hq-btn-primary" data-action="body-mod-add-save" data-kind="${esc(kind)}">保存${esc(kind)}</button><button class="hq-btn hq-btn-xs" data-action="body-mod-add-toggle" data-kind="${esc(kind)}">取消</button></div>
+      </div>`
+    : '');
+  const tattooRows = (list, kind) => arr(list).map((rawItem, idx) => {
+    const x = typeof rawItem === 'string' ? { 部位: '未指定', 图案: rawItem, 状态: '永久', 描述: '' } : obj(rawItem);
+    const title = x.图案 || x.名称 || kind;
+    const part = x.部位 || '未指定部位';
+    const st = x.状态 || '永久';
+    return `<article class="hq-part hq-bodymod-card">
+      <div class="hq-part-head"><b>${esc(title)}</b><div class="hq-c1-controls">${pill(part, 'muted')}${pill(st, 'rose')}<button class="hq-btn hq-btn-xs hq-btn-danger" data-action="body-mod-delete" data-kind="${esc(kind)}" data-idx="${idx}">删除</button></div></div>
+      ${x.描述 ? `<p>${esc(x.描述)}</p>` : '<p class="hq-muted">无补充描述</p>'}
+    </article>`;
+  }).join('');
+  const changeRows = arr(b.改造).map((rawItem, idx) => {
+    const x = typeof rawItem === 'string' ? { 类型: '改造', 部位: '未指定', 名称: rawItem, 状态: '生效中', 描述: '' } : obj(rawItem);
+    const title = x.名称 || x.项目 || x.类型 || '身体改造';
+    const part = x.部位 || '未指定部位';
+    const st = x.状态 || '生效中';
+    return `<article class="hq-part hq-bodymod-card">
+      <div class="hq-part-head"><b>${esc(title)}</b><div class="hq-c1-controls">${pill(part, 'muted')}${pill(st, 'gold')}<button class="hq-btn hq-btn-xs hq-btn-danger" data-action="body-mod-delete" data-kind="改造" data-idx="${idx}">删除</button></div></div>
+      ${x.描述 || x.效果 ? `<p>${esc(x.描述 || x.效果)}</p>` : '<p class="hq-muted">无补充描述</p>'}
+    </article>`;
+  }).join('');
   const hypnoList = arr(b.催眠);
   const addHypnoForm = ui?.addingHypno
     ? `<div class="hq-inline-form">
@@ -7510,9 +8060,9 @@ function renderBody(state, ui) {
     }).join('')}</div>`, `<span class="hq-note">${cheat ? '作弊模式：可直接加减开发度' : '子宫与体液已迁入「透视图」分页'}</span>`)}
     ${section('毛发', `<div class="hq-fluids">${hairBlock('阴毛', hair.阴毛, 10)}${hairBlock('腋毛', hair.腋毛, 5)}${hairBlock('肛毛', hair.肛毛, 3)}</div>`, `<span class="hq-note">长度 cm</span>`)}
     ${section('异常状态', anomalyHtml)}
-    ${section('纹身', tattooRows(b.纹身, '纹身') || '<p class="hq-muted">没有纹身</p>')}
-    ${section('烙印', tattooRows(b.烙印, '烙印') || '<p class="hq-muted">没有烙印</p>')}
-    ${section('改造', changeRows || '<p class="hq-muted">没有改造记录</p>')}
+    ${section('纹身', `${renderModAddForm('纹身')}${tattooRows(b.纹身, '纹身') || '<p class="hq-muted">没有纹身</p>'}`, `<button class="hq-btn hq-btn-xs" data-action="body-mod-add-toggle" data-kind="纹身">${ui?.addingBodyMod === '纹身' ? '收起' : '+ 记录纹身'}</button>`)}
+    ${section('烙印', `${renderModAddForm('烙印')}${tattooRows(b.烙印, '烙印') || '<p class="hq-muted">没有烙印</p>'}`, `<button class="hq-btn hq-btn-xs" data-action="body-mod-add-toggle" data-kind="烙印">${ui?.addingBodyMod === '烙印' ? '收起' : '+ 记录烙印'}</button>`)}
+    ${section('改造', `${renderModAddForm('改造')}${changeRows || '<p class="hq-muted">没有改造记录</p>'}`, `<button class="hq-btn hq-btn-xs" data-action="body-mod-add-toggle" data-kind="改造">${ui?.addingBodyMod === '改造' ? '收起' : '+ 记录改造'}</button>`)}
     ${section('催眠状态（C12 三阶催眠显示区）', `<p class="hq-note">按《通用三阶催眠规则 C12》记录当前生效的【低阶 / 中阶 / 高阶】暗示与常识改写；注：泌乳诱导属于生理改造/体液机制，不归入催眠区。</p>
       ${addHypnoForm}
       <div class="hq-hypno-list">${hypnoCards || '<p class="hq-muted">当前未处于任何催眠暗示影响下。</p>'}</div>`, `<button class="hq-btn hq-btn-xs" data-action="hypno-toggle-add">${ui?.addingHypno ? '收起' : '+ 新增催眠词条'}</button><span class="hq-note">共 ${hypnoList.length} 条</span>`)}
@@ -7884,16 +8434,26 @@ function renderFetishExp(state, ui) {
         <div class="hq-c1-controls"><button class="hq-btn hq-btn-xs hq-btn-primary" data-action="sex-stat-add-save">保存统计项</button><button class="hq-btn hq-btn-xs" data-action="sex-stat-toggle-add">取消</button></div>
       </div>`
     : '';
+  const statTopAlias = { 经历对象数: '人数', 总性行为次数: '次数' };
   const statCards = rawStats.map((st) => {
     const sid = st.id || st.名称;
+    const topKey = statTopAlias[st.名称] || st.名称;
+    const val = Object.prototype.hasOwnProperty.call(exp, topKey) && exp[topKey] !== undefined
+      ? num(st.次数 || exp[topKey])
+      : num(st.次数);
+    const displayVal = Object.prototype.hasOwnProperty.call(exp, topKey) ? Math.max(num(st.次数), num(exp[topKey])) : val;
     return `<div class="hq-kv hq-stat-kv">
       <span>${esc(st.名称)}${st.说明 ? ` <small class="hq-muted" title="${esc(st.说明)}">·</small>` : ''}</span>
-      <b class="num">${esc(num(st.次数))} ${esc(st.单位 || '次')}</b>
+      <b class="num">${esc(displayVal)} ${esc(st.单位 || '次')}</b>
       ${cheat ? `<div class="hq-cheat-inline"><button class="hq-btn hq-btn-xs" data-action="sex-stat-delta" data-id="${esc(sid)}" data-delta="-1">-1</button><button class="hq-btn hq-btn-xs" data-action="sex-stat-delta" data-id="${esc(sid)}" data-delta="1">+1</button></div>` : ''}
     </div>`;
   }).join('');
 
-  const behaviorRows = Object.entries(behaviors).map(([k, v]) => `<div class="hq-rel-row" style="grid-template-columns:.8fr .5fr 1.7fr"><span>${esc(k)}</span><span class="num">${esc(v.次数 ?? 0)} 次</span><span>${esc(v.描述 || '')}</span></div>`).join('');
+  const behaviorRows = Object.entries(behaviors).map(([k, v]) => {
+    const count = typeof v === 'object' && v !== null ? num(v.次数) : num(v);
+    const desc = typeof v === 'object' && v !== null ? (v.描述 || '') : '';
+    return `<div class="hq-rel-row" style="grid-template-columns:.8fr .5fr 1.7fr"><span>${esc(k)}</span><span class="num">${esc(count)} 次</span><span>${esc(desc)}</span></div>`;
+  }).join('');
 
   // 2) 体内精液累计总量（仅物种来源）
   const cumList = deriveCumulativeCum(exp);
@@ -9317,12 +9877,12 @@ function renderBag(state, filter = '全部') {
     return true;
   });
   return `<div class="hq-shop-top"><p>背包 ${bag.length} 件 · 当前 ${visible.length} 件 · 只显示已经拥有的物品 · 改描述会同步下一轮正文</p></div>
-    <div class="hq-bag-grid">${visible.map((item) => `<article class="hq-bag-item">
+    <div class="hq-bag-grid">${visible.map((item, idx) => `<article class="hq-bag-item">
       <div class="hq-shop-head"><b>${esc(item.名称)}</b><span>×${esc(item.数量 ?? 1)}</span></div>
       <p>${esc(item.描述 || '')}</p>
       <div class="hq-pill-row">${pill(normalizeCategory(item.类目), 'muted')}${pill(item.状态 || '未装备', isWorn(item) ? 'ok' : 'muted')}${item.描述已改 ? pill('已改描述', 'ok') : ''}</div>
       ${isSpecialItem(item) ? `<div class="hq-special">${specialRows(specialOf(item))}</div>` : ''}
-      <div class="hq-bag-foot"><small>题材：${esc(genresOf(item).join('、'))}</small><button class="hq-btn hq-btn-xs" data-action="edit-item" data-name="${esc(item.名称)}">改描述</button></div>
+      <div class="hq-bag-foot"><small>题材：${esc(genresOf(item).join('、'))}</small><div class="hq-c1-controls"><button class="hq-btn hq-btn-xs" data-action="edit-item" data-name="${esc(item.名称)}">改描述</button><button class="hq-btn hq-btn-xs hq-btn-danger" data-action="bag-delete-item" data-name="${esc(item.名称)}" data-idx="${idx}">删除</button></div></div>
     </article>`).join('') || `<p class="hq-muted">${filter === '全部' ? '背包为空。' : `背包里没有「${filter}」的物品。`}</p>`}</div>`;
 }
 
@@ -9359,7 +9919,7 @@ function renderShopTab(state, ui) {
     ${tagRow('部位', body, ui.genBody, 'body', '', 'gen-tag')}
     ${tagRow('题材', genres, ui.genGenres, 'genre', '', 'gen-tag')}`;
   const filterNote = `${[...selectedCats.size ? [`大类 ${[...selectedCats].join(' / ')}`] : [], ...(selectedBody.size ? [`部位 ${[...selectedBody].join(' / ')}`] : []), ...(selectedGenres.size ? [`题材 ${[...selectedGenres].join(' / ')}`] : [])].join(' · ') || '未筛选'} · 标签可左右滑动`;
-  return `<div class="hq-shopbar"><div class="hq-segmented hq-shop-switch"><button class="${view === 'shop' ? 'active' : ''}" data-action="shop-view" data-view="shop">商店</button><button class="${view === 'bag' ? 'active' : ''}" data-action="shop-view" data-view="bag">背包</button></div><span class="hq-note">货架 ${shelf.length} / 100</span></div>
+  return `<div class="hq-shopbar"><div class="hq-segmented hq-shop-switch"><button class="${view === 'shop' ? 'active' : ''}" data-action="shop-view" data-view="shop">商店</button><button class="${view === 'bag' ? 'active' : ''}" data-action="shop-view" data-view="bag">背包</button></div><span class="hq-shop-points" data-role="shop-points">当前积分：<b>${esc(num(state.宿主?.积分))}</b> 积分</span><span class="hq-note">货架 ${shelf.length} / 100</span></div>
     ${view === 'bag'
       ? `<div class="hq-tagbar">${bagFilters.map((filter) => `<button class="${filter === bagFilter ? 'active' : ''}" data-action="bag-filter" data-filter="${esc(filter)}">${esc(filter)}</button>`).join('')}</div>${renderBag(state, bagFilter)}`
       : `<div class="hq-tag-groups">${shopRows}</div>
@@ -9467,18 +10027,22 @@ function renderC1(state, ui) {
   const c = state.系统?.C1 || {};
   const busy = Boolean(ui?.c1?.busy || ui?.status?.busy);
   const statusText = busy ? '自动补记中' : (c.最后结果 || '未运行');
+  const coolSec = Math.min(180, Math.max(1, Math.round(Number(c.冷却秒) || 10)));
+  const allowPoints = state.系统?.允许侧车同步积分 !== false;
   return `<div class="hq-c1">
     <div class="hq-c1-head"><span class="hq-c1-dot ${c.启用 ? 'on' : ''}"></span><b>${c.启用 ? 'C1 已启用' : 'C1 未启用'}</b><span class="hq-pill ${c.启用 ? 'ok' : 'muted'}">${c.自动 ? '自动触发' : '仅手动'}</span><span class="hq-c1-count">${esc(c.运行次数 || 0)} 次</span></div>
-    <p class="hq-note">新角色回复后，读取最近几层对话，生成 JSON 补丁，校验后写入插件 localStorage。不会自动改卡内 MVU，也不发送正文。</p>
+    <p class="hq-note">新角色回复后，读取最近几层对话，生成 JSON 补丁，校验后写入插件 localStorage。遇到 Gemini 等高延迟模型建议把冷却调至 15–60 秒，避免流式/首字未稳时误触发。</p>
     <div class="hq-c1-controls">
       <button class="hq-btn hq-btn-xs ${c.启用 ? '' : 'hq-btn-primary'}" data-action="c1-toggle">${c.启用 ? '关闭 C1' : '开启 C1'}</button>
       <button class="hq-btn hq-btn-xs" data-action="c1-auto">${c.自动 ? '改为仅手动' : '改为自动'}</button>
-      <label class="hq-c1-cool">冷却
-        <select data-action="c1-cooldown">${[2, 4, 8, 12].map((n) => `<option value="${n}" ${Number(c.冷却秒) === n ? 'selected' : ''}>${n}s</option>`).join('')}</select>
-      </label>
       <button class="hq-btn hq-btn-xs" data-action="c1-run" ${busy ? 'disabled' : ''}>立即补记</button>
       <button class="hq-btn hq-btn-xs" data-action="c1-undo">撤销上次</button>
       <button class="hq-btn hq-btn-xs" data-action="goto-logs">查看请求诊断</button>
+    </div>
+    <div class="hq-c1-controls" style="margin-top:4px">
+      <span class="hq-c1-cool">冷却时长(1–180s)：<input type="number" min="1" max="180" step="1" data-action="c1-cooldown" value="${esc(coolSec)}"> 秒</span>
+      ${[5, 10, 20, 45, 90].map((n) => `<button class="hq-btn hq-btn-xs ${coolSec === n ? 'hq-btn-primary' : ''}" data-action="c1-cooldown-preset" data-sec="${n}">${n}s</button>`).join('')}
+      <button class="hq-btn hq-btn-xs ${allowPoints ? 'hq-btn-primary' : ''}" data-action="toggle-sidecar-points">正文积分同步：${allowPoints ? '开' : '关'}</button>
     </div>
     <div class="hq-sync-box hq-c1-status"><b>${esc(statusText)}</b><p>${esc(ui?.status?.message || '等待下一条角色回复。')}</p><small>最后运行 ${esc(formatC1Time(c.最后运行))} · ${c.最后处理消息 ? `消息 ${esc(String(c.最后处理消息).slice(0, 22))}` : '尚未处理消息'}</small></div>
   </div>`;
@@ -9592,6 +10156,7 @@ function renderSystem(state, ui) {
         <div><b>${esc(c.标题 || '未命名线索')}</b>${pill(c.状态 || '待探索', tone)}</div>
         <div class="hq-c1-controls">
           <button class="hq-btn hq-btn-xs hq-btn-primary" data-action="clue-trigger" data-id="${esc(cid)}">立即触发</button>
+          <button class="hq-btn hq-btn-xs" data-action="clue-promote-main" data-id="${esc(cid)}">立为主线</button>
           <button class="hq-btn hq-btn-xs" data-action="clue-status" data-id="${esc(cid)}">切换状态</button>
           <button class="hq-btn hq-btn-xs hq-btn-danger" data-action="clue-delete" data-id="${esc(cid)}">移除</button>
         </div>
@@ -9767,6 +10332,7 @@ function renderSettings(state, ui) {
   const curPerson = narrative.人称 || '第三人称';
   const curLength = narrative.篇幅预设 || 'standard';
   const fourChoicesOn = narrative.启用四行动美化 !== false;
+  const antiRepeatOutfit = narrative.防衣物参数复读 !== false;
   const diceEnabled = state.系统?.开启骰子检定 !== false;
   const world = obj(state.世界);
   const fMode = normalizeFantasyMode(world.幻想模式);
@@ -9777,6 +10343,7 @@ function renderSettings(state, ui) {
   const topOffsetPref = ui?.getTopOffsetSetting?.() ?? 'auto';
   const effectiveTopPx = ui?.computeTopClearance?.() ?? 0;
   return `
+    ${section('C1 自动补记', renderC1(state, ui), `<span class="hq-note">${state.系统?.C1?.启用 ? '常用置顶 · 事件驱动' : '原型阶段'}</span>`)}
     ${section('手机端界面与安全留空适配', `<div class="hq-mobile-ui-box">
       <p class="hq-note">如顶部被手机挖孔/灵动岛遮挡，或需要把悬浮球复位到默认位置，可在此调整。悬浮球也支持直接按住拖动；每个输入框顶部有实时防遮挡栏与 ⤢ 放大窗。</p>
       <div class="hq-c1-controls">
@@ -9813,7 +10380,11 @@ function renderSettings(state, ui) {
       <div class="hq-segmented">${NARRATIVE_PERSONS.map((p) => `<button class="${curPerson === p.id ? 'active' : ''}" data-action="narrative-person" data-person="${esc(p.id)}">${esc(p.id)}</button>`).join('')}</div>
       <div class="hq-sub-label">模型与计费篇幅预设</div>
       <div class="hq-length-grid">${NARRATIVE_LENGTH_PRESETS.map((lp) => `<button class="hq-length-card ${curLength === lp.id ? 'active' : ''}" data-action="narrative-length" data-preset="${esc(lp.id)}"><b>${esc(lp.label)}</b><span>常规 ${esc(lp.shortRange)}</span><small>${esc(lp.desc)}</small></button>`).join('')}</div>
-      <div class="hq-cheat-box ${diceEnabled ? 'is-on' : ''}" style="margin-top:4px">
+      <div class="hq-cheat-box ${antiRepeatOutfit ? 'is-on' : ''}" style="margin-top:4px">
+        <div><b>防衣物/身体参数每回合复读：${antiRepeatOutfit ? '开启' : '关闭'}</b><p class="hq-note">开启后会在指令舱末段注入硬约束，禁止无换装/改造时重复报数丝袜丹数、鞋跟高与三围数字。</p></div>
+        <button class="hq-btn hq-btn-xs ${antiRepeatOutfit ? 'hq-btn-primary' : ''}" data-action="toggle-anti-repeat-outfit">${antiRepeatOutfit ? '已开启防复读' : '开启防复读'}</button>
+      </div>
+      <div class="hq-cheat-box ${diceEnabled ? 'is-on' : ''}">
         <div><b>${diceEnabled ? '本地 1d20 骰子检定：已开启' : '纯叙事模式（已关闭本地骰子检定）'}</b><p class="hq-note">开启后在「角色」页提供战斗交锋 / 脱困拔河 / C10 日常自控真随机 1d20 检定；关闭则退回纯粹 AI 叙事。</p></div>
         <button class="hq-btn hq-btn-xs ${diceEnabled ? 'hq-btn-primary' : ''}" data-action="toggle-dice-check">${diceEnabled ? '切为纯叙事' : '开启骰子检定'}</button>
       </div>
@@ -9873,7 +10444,6 @@ function renderSettings(state, ui) {
       <div><b>${cheat ? '自由修改模式已开启' : '自由修改模式关闭（常规游玩）'}</b><p class="hq-note">开启后将在「肉体」「社交」「性癖与经验」「技能与称号」中开放增删改、加点与性履历编辑入口。</p></div>
       <button class="hq-btn hq-btn-xs ${cheat ? 'hq-btn-primary' : ''}" data-action="toggle-cheat">${cheat ? '关闭作弊编辑' : '开启作弊编辑'}</button>
     </div>`, `<span class="hq-note">${cheat ? '已解锁编辑' : '安全只读'}</span>`)}
-    ${section('C1 自动补记', renderC1(state, ui), `<span class="hq-note">${state.系统?.C1?.启用 ? '事件驱动' : '原型阶段'}</span>`)}
     ${section('C3 稳定层', renderC3(state, ui), `<span class="hq-note">${state.系统?.C3?.启用 ? '预算 / 冲突 / 审计' : '已关闭'}</span>`)}
     ${section('C2 旧版卡片桥', renderC2(state, ui), `<span class="hq-note">${state.系统?.C2?.启用 ? '兼容量卡 · 请优先用 P3 迁移' : '已关闭'}</span>`)}
     ${section('沙盒终端存在形态（§3）', `<div class="hq-segmented">${TERMINAL_MODES.map((tm) => `<button class="${termMode === tm.id ? 'active' : ''}" data-action="projection" data-mode="${esc(tm.id)}" title="${esc(tm.desc)}">${esc(tm.id)}</button>`).join('')}</div>
@@ -9892,17 +10462,23 @@ function equipmentArchive(state) {
   const r = state.系统?.记录 || {};
   const map = new Map();
   for (const item of arr(state.系统?.商店?.背包).filter(isSpecialItem)) {
-    map.set(String(item.名称 || ''), {
-      名称: item.名称,
-      来源: `背包 · ${normalizeCategory(item.类目)}`,
-      状态: item.状态 || '未装备',
-      特殊: specialOf(item),
-      备注: String(item.描述 || '').slice(0, 180),
-    });
+    const rawName = String(item.名称 || '');
+    const key = normalizeItemName(rawName) || rawName;
+    if (!map.has(key)) {
+      map.set(key, {
+        名称: rawName,
+        来源: `背包 · ${normalizeCategory(item.类目)}`,
+        状态: item.状态 || '未装备',
+        特殊: specialOf(item),
+        备注: String(item.描述 || '').slice(0, 180),
+      });
+    }
   }
   for (const item of arr(r.装备档案).filter(isSpecialItem)) {
-    const name = String(item.名称 || '');
-    if (!map.has(name)) map.set(name, item);
+    const rawName = String(item.名称 || '');
+    const key = normalizeItemName(rawName) || rawName;
+    const matchKey = [...map.keys()].find((k) => k === key || isSameNamedItem(k, key));
+    if (!matchKey) map.set(key, item);
   }
   return [...map.values()];
 }
@@ -10227,7 +10803,7 @@ class UI {
     this.editingDeckId = null;
     this.editDeckText = '';
     this.status = { phase: '待命', message: 'C3 会在新角色回复后自动补记；也可手动触发。', busy: false };
-    this.c1 = { timer: null, pendingKey: '', busy: false, lastReason: '', failedKey: '' };
+    this.c1 = { timer: null, pendingKey: '', pendingIndex: -1, inFlightIndex: -1, lastHandledIndex: -1, lastAttemptIndex: -1, lastAttemptAt: 0, busy: false, lastReason: '', failedKey: '' };
     this.c3 = { timer: null, retryCount: 0, retryKey: '' };
     this.c3Status = '护栏待命';
     this.c2 = { stat: null, data: null, writable: false, snapshot: null, diff: null, busy: false };
@@ -10332,6 +10908,11 @@ class UI {
     this.wizardDraft = {};
     this.actionChoices = null;
     this.addingFetish = false;
+    this.addingBodyMod = null;
+    this.newBodyModPart = '';
+    this.newBodyModName = '';
+    this.newBodyModStatus = '';
+    this.newBodyModDesc = '';
     this.fetishSliceMode = '';
     this.newFetishPresetId = '';
     this.newFetishName = '';
@@ -10808,6 +11389,10 @@ class UI {
 
   openDrawer() {
     this.open = true;
+    if (this.root && typeof document !== 'undefined' && this.root.parentNode === document.body) {
+      document.body.appendChild(this.root);
+    }
+    this.root?.classList.add('hq-drawer-open');
     this.applyLayoutInsets();
     const drawer = this.root?.querySelector('.hq-drawer');
     if (drawer) {
@@ -10819,6 +11404,7 @@ class UI {
 
   closeDrawer() {
     this.open = false;
+    this.root?.classList.remove('hq-drawer-open');
     this.perspectiveHost?.pause?.();
     const drawer = this.root?.querySelector('.hq-drawer');
     if (drawer) {
@@ -11099,6 +11685,7 @@ class UI {
     if (action === 'dlc-register') return this.registerDlcTheme(target.dataset.dlc);
     if (action === 'goto-shop') { this.tab = 'shop'; this.modal = null; return this.render(); }
     if (action === 'shop-delete-item') return this.deleteShopItem(target.dataset.id);
+    if (action === 'bag-delete-item') return this.deleteBagItem(target.dataset.name, num(target.dataset.idx));
     if (action === 'shop-view') { this.shopView = target.dataset.view || 'shop'; this.gearDetail = null; return this.render(); }
     if (action === 'shop-filter') {
       const key = { broad: 'shopCats', body: 'shopBody', genre: 'shopGenres' }[target.dataset.kind];
@@ -11187,12 +11774,25 @@ class UI {
     if (action === 'clue-toggle-add') { this.addingClue = !this.addingClue; return this.render(); }
     if (action === 'clue-add-save') return this.addClue();
     if (action === 'clue-trigger') return this.triggerClue(target.dataset.id);
+    if (action === 'clue-promote-main') return this.promoteClueToMain(target.dataset.id);
     if (action === 'clue-status') return this.cycleClueStatus(target.dataset.id);
     if (action === 'clue-delete') return this.deleteClue(target.dataset.id);
+    if (action === 'body-mod-add-toggle') {
+      const kind = target.dataset.kind || '纹身';
+      this.addingBodyMod = this.addingBodyMod === kind ? null : kind;
+      this.newBodyModPart = '';
+      this.newBodyModName = '';
+      this.newBodyModStatus = kind === '改造' ? '生效中' : '永久';
+      this.newBodyModDesc = '';
+      return this.render();
+    }
+    if (action === 'body-mod-add-save') return this.saveBodyMod(target.dataset.kind || '纹身');
+    if (action === 'body-mod-delete') return this.deleteBodyMod(target.dataset.kind || '纹身', num(target.dataset.idx));
     if (action === 'task-archive-main') return this.archiveMainTask();
     if (action === 'task-archive-side') return this.archiveSideTask(num(target.dataset.idx));
     if (action === 'narrative-person') return this.setNarrativePerson(target.dataset.person);
     if (action === 'narrative-length') return this.setNarrativeLength(target.dataset.preset);
+    if (action === 'toggle-anti-repeat-outfit') return this.toggleAntiRepeatOutfit();
     if (action === 'toggle-dice-check') return this.toggleDiceCheck();
     if (action === 'toggle-action-choices') return this.toggleActionChoices();
     if (action === 'narrative-sync-deck') return this.syncNarrativeToDeck();
@@ -11244,6 +11844,20 @@ class UI {
       return;
     }
     if (action === 'c1-run') return this.runC1Now();
+    if (action === 'c1-cooldown-preset') {
+      const value = Math.min(180, Math.max(1, Math.round(Number(target.dataset.sec) || 10)));
+      this.store.state.系统.C1.冷却秒 = value;
+      this.store.save();
+      this.toast(`C1 自动补记冷却已设为 ${value} 秒`);
+      return;
+    }
+    if (action === 'toggle-sidecar-points') {
+      const sys = this.store.state.系统;
+      sys.允许侧车同步积分 = !(sys.允许侧车同步积分 !== false);
+      this.store.save();
+      this.toast(sys.允许侧车同步积分 ? '已开启侧车按正文任务奖惩同步积分' : '已锁定侧车不得改动积分');
+      return;
+    }
     if (action === 'c1-undo') {
       const ok = this.store.undo();
       this.status = { phase: ok ? '已撤销上一份快照' : '没有可撤销的快照', message: ok ? '回到上一次补记前的状态。' : '至少先完成一次补记。', busy: false };
@@ -11583,9 +12197,10 @@ class UI {
     }
     const cooldown = event.target.closest('[data-action="c1-cooldown"]');
     if (cooldown) {
-      const value = Math.min(30, Math.max(1, Number(cooldown.value) || 4));
+      const value = Math.min(180, Math.max(1, Math.round(Number(cooldown.value) || 10)));
       this.store.state.系统.C1.冷却秒 = value;
       this.store.save();
+      this.toast(`C1 自动补记冷却已设为 ${value} 秒`);
     }
     const budget = event.target.closest('[data-action="c3-budget"]');
     if (budget) {
@@ -11666,6 +12281,10 @@ class UI {
     if (field === 'clue-new-loc') this.newClueLoc = event.target.value;
     if (field === 'clue-new-theme') this.newClueTheme = event.target.value;
     if (field === 'clue-new-summary') this.newClueSummary = event.target.value;
+    if (field === 'body-mod-part') this.newBodyModPart = event.target.value;
+    if (field === 'body-mod-name') this.newBodyModName = event.target.value;
+    if (field === 'body-mod-status') this.newBodyModStatus = event.target.value;
+    if (field === 'body-mod-desc') this.newBodyModDesc = event.target.value;
     if (field === 'story-note') {
       this.store.state.世界.剧情引擎 ||= {};
       this.store.state.世界.剧情引擎.节奏备注 = event.target.value;
@@ -11958,6 +12577,11 @@ class UI {
       三态切片: { 日常态: '', 执勤战斗态: '', 亲密态: '' },
     });
     this.addingFetish = false;
+    this.addingBodyMod = null;
+    this.newBodyModPart = '';
+    this.newBodyModName = '';
+    this.newBodyModStatus = '';
+    this.newBodyModDesc = '';
     this.newFetishPresetId = '';
     this.newFetishName = '';
     this.newFetishDesc = '';
@@ -12156,6 +12780,26 @@ class UI {
     this.toast(`已从货架移除「${removed?.名称 || id}」`);
   }
 
+  deleteBagItem(name, idxHint = -1) {
+    const bag = this.store.state.系统?.商店?.背包;
+    if (!Array.isArray(bag) || !bag.length) return;
+    let idx = bag.findIndex((x) => x && x.名称 === name);
+    if (idx < 0 && idxHint >= 0 && idxHint < bag.length) idx = idxHint;
+    if (idx < 0) return;
+    this.store.snapshot();
+    const [removed] = bag.splice(idx, 1);
+    const removedName = removed?.名称 || name;
+    const eq = this.store.state.系统?.记录?.装备档案;
+    if (Array.isArray(eq) && removedName) {
+      for (let i = eq.length - 1; i >= 0; i -= 1) {
+        if (isSameNamedItem(eq[i]?.名称, removedName)) eq.splice(i, 1);
+      }
+    }
+    this.store.save();
+    this.syncItemPrompt();
+    this.toast(`已从背包删除「${removedName}」`);
+  }
+
   adjustSexStat(id, delta) {
     const exp = this.store.state.宿主?.性经验;
     if (!exp) return;
@@ -12164,7 +12808,8 @@ class UI {
     if (!target) return;
     this.store.snapshot();
     target.次数 = Math.max(0, num(target.次数) + delta);
-    if (Object.prototype.hasOwnProperty.call(exp, target.名称)) exp[target.名称] = target.次数;
+    const aliasTop = { 经历对象数: '人数', 总性行为次数: '次数' }[target.名称] || target.名称;
+    if (Object.prototype.hasOwnProperty.call(exp, aliasTop)) exp[aliasTop] = target.次数;
     this.store.save();
   }
 
@@ -12989,6 +13634,79 @@ class UI {
     this.toast(`已填入线索触发文本并标记【${clue.标题}】为已触发`);
   }
 
+  promoteClueToMain(id) {
+    const list = this.store.state.系统?.线索簿;
+    const clue = arr(list).find((c, idx) => (c.id || `clue-${idx}`) === id);
+    if (!clue) return;
+    this.store.snapshot();
+    const prevMain = this.store.state.系统?.主线任务;
+    if (prevMain && prevMain.标题 && prevMain.编号 !== '待发布' && prevMain.标题 !== clue.标题) {
+      this.store.state.系统.过往任务 ||= [];
+      const stamp = new Date().toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+      this.store.state.系统.过往任务.unshift({
+        id: `past-${Date.now().toString(36)}`,
+        编号: prevMain.编号 || 'M',
+        标题: prevMain.标题,
+        类型: '主线',
+        结局: '部分完成',
+        奖惩摘要: '切换至线索新主线',
+        归档时间: stamp,
+      });
+    }
+    clue.状态 = '已触发';
+    this.store.state.系统.主线任务 = {
+      编号: `T-${String(clue.id || 'CLUE').replace(/^clue-/, '').slice(-4).toUpperCase()}`,
+      标题: clue.标题 || '线索追踪主线',
+      时限: '阶段内自由推进',
+      目标: clue.摘要 || `前往${clue.地点 || '目标地点'}调查「${clue.标题 || '该线索'}」背后的真相`,
+      判定: '抵达关键现场并完成调查互动或抉择',
+      奖励: '200–400 积分 · 线索/剧情解锁',
+      惩罚: '线索流失或触发警觉',
+    };
+    this.store.save();
+    this.fillTextarea(buildClueTriggerText(clue));
+    this.toast(`已将线索【${clue.标题}】立为当前主线任务并填入触发文本`);
+  }
+
+  saveBodyMod(kind) {
+    const name = String(this.newBodyModName || '').trim();
+    if (!name) { this.toast(`请先填写${kind === '改造' ? '改造名称' : '图案/名称'}`); return; }
+    const part = String(this.newBodyModPart || '').trim() || '未指定部位';
+    const status = String(this.newBodyModStatus || '').trim() || (kind === '改造' ? '生效中' : '永久');
+    const desc = String(this.newBodyModDesc || '').trim();
+    const body = (this.store.state.宿主.身体 ||= {});
+    this.store.snapshot();
+    if (kind === '改造') {
+      body.改造 ||= [];
+      body.改造.push({ 类型: '改造', 部位: part, 名称: name, 状态: status, 描述: desc });
+    } else if (kind === '烙印') {
+      body.烙印 ||= [];
+      body.烙印.push({ 部位: part, 图案: name, 状态: status, 描述: desc });
+    } else {
+      body.纹身 ||= [];
+      body.纹身.push({ 部位: part, 图案: name, 状态: status, 描述: desc });
+    }
+    this.addingBodyMod = null;
+    this.newBodyModPart = '';
+    this.newBodyModName = '';
+    this.newBodyModStatus = '';
+    this.newBodyModDesc = '';
+    this.store.save();
+    this.toast(`已记录${kind}：${name}`);
+  }
+
+  deleteBodyMod(kind, idx) {
+    const body = this.store.state.宿主?.身体;
+    const key = kind === '烙印' ? '烙印' : (kind === '改造' ? '改造' : '纹身');
+    const list = body?.[key];
+    if (!Array.isArray(list) || idx < 0 || idx >= list.length) return;
+    this.store.snapshot();
+    const [removed] = list.splice(idx, 1);
+    const label = typeof removed === 'string' ? removed : (removed?.图案 || removed?.名称 || kind);
+    this.store.save();
+    this.toast(`已删除${kind}「${label}」`);
+  }
+
   cycleClueStatus(id) {
     const list = this.store.state.系统?.线索簿;
     const clue = arr(list).find((c, idx) => (c.id || `clue-${idx}`) === id);
@@ -13068,6 +13786,16 @@ class UI {
     this.syncNarrativeToDeck({ silent: true });
     const label = NARRATIVE_LENGTH_PRESETS.find((p) => p.id === presetId)?.label || presetId;
     this.toast(`已切换篇幅预设：${label}`);
+  }
+
+  toggleAntiRepeatOutfit() {
+    this.store.snapshot();
+    this.store.state.系统.叙事设置 ||= {};
+    const next = !(this.store.state.系统.叙事设置.防衣物参数复读 !== false);
+    this.store.state.系统.叙事设置.防衣物参数复读 = next;
+    this.store.save();
+    this.syncNarrativeToDeck({ silent: true });
+    this.toast(next ? '已开启防衣物/身体参数每回合复读并同步指令舱' : '已关闭防衣物参数复读');
   }
 
   toggleDiceCheck() {
@@ -13161,26 +13889,48 @@ class UI {
       if (this.open) this.render();
       return;
     }
+    if (this.host?.isGenerating?.()) {
+      if (this.c1.timer) {
+        clearTimeout(this.c1.timer);
+        this.c1.timer = null;
+        this.c1.pendingKey = '';
+        this.c1.pendingIndex = -1;
+      }
+      return;
+    }
     const messages = this.host?.messages?.() || [];
     const tail = messages[messages.length - 1];
     if (!tail || tail.is_user || tail.is_system || !tail.mes) return;
     const latest = this.lastAssistantMessage();
     if (!latest || latest.key === c1.最后处理消息) return;
     if (latest.key === this.c1.failedKey) return;
-    if (this.c1.pendingKey === latest.key) return;
+    if (this.c1.busy && this.c1.inFlightIndex === latest.index) return;
+    if (latest.index === this.c1.lastHandledIndex && (Date.now() - (this.c1.lastAttemptAt || 0)) < 15000) return;
+
+    const delay = Math.max(1200, (Number(c1.冷却秒) || 10) * 1000);
     if (this.c1.timer) clearTimeout(this.c1.timer);
     this.c1.pendingKey = latest.key;
-    const delay = Math.max(1200, (Number(c1.冷却秒) || 4) * 1000);
-    this.status = { phase: 'C1 已排队', message: `等待 ${Math.round(delay / 1000)} 秒后自动补记最新回复。`, busy: false };
+    this.c1.pendingIndex = latest.index;
+    this.status = { phase: 'C1 已排队', message: `等待 ${Math.round(delay / 1000)} 秒后自动补记最新回复（防流式/高延迟误重发）。`, busy: false };
     if (this.open) this.render();
     this.c1.timer = setTimeout(() => {
       this.c1.timer = null;
       this.c1.pendingKey = '';
-      this.runAuto(latest);
+      this.c1.pendingIndex = -1;
+      if (this.disposed || this.host?.isGenerating?.() || this.c1.busy) return;
+      const fresh = this.lastAssistantMessage() || latest;
+      if (!fresh || fresh.key === this.store.state.系统?.C1?.最后处理消息 || fresh.key === this.c1.failedKey) return;
+      this.runAuto(fresh);
     }, delay);
   }
 
   onHostGenerationStarted() {
+    if (this.c1?.timer) {
+      clearTimeout(this.c1.timer);
+      this.c1.timer = null;
+      this.c1.pendingKey = '';
+      this.c1.pendingIndex = -1;
+    }
     for (const entry of this.deck.entries) {
       if (entry.status === 'staged') entry.status = 'awaiting_confirm';
     }
@@ -13353,6 +14103,9 @@ class UI {
     }
 
     this.c1.busy = true;
+    this.c1.inFlightIndex = Number.isFinite(latest.index) ? latest.index : -1;
+    this.c1.lastAttemptIndex = this.c1.inFlightIndex;
+    this.c1.lastAttemptAt = Date.now();
     this.status = { phase: manual ? '手动补记中' : 'C3 自动补记中', message: `读取最近对话，处理消息 ${latest.key}…`, busy: true };
     if (this.open) this.render();
     let retryScheduled = false;
@@ -13474,10 +14227,12 @@ class UI {
     } finally {
       release();
       this.c1.busy = false;
+      this.c1.inFlightIndex = -1;
+      this.c1.lastHandledIndex = Number.isFinite(latest.index) ? latest.index : this.c1.lastHandledIndex;
       if (!this.disposed && this.open) this.render();
       if (!retryScheduled && !this.disposed && this.epoch === startEpoch) {
         const next = this.lastAssistantMessage();
-        if (!manual && next && next.key !== this.store.state.系统?.C1?.最后处理消息 && next.key !== this.c1.failedKey) {
+        if (!manual && next && next.index > (this.c1.lastAttemptIndex ?? -1) && next.key !== this.store.state.系统?.C1?.最后处理消息 && next.key !== this.c1.failedKey) {
           this.c1.pendingKey = next.key;
           this.c1.timer = setTimeout(() => {
             this.c1.timer = null;
