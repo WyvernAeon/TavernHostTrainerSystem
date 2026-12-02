@@ -1227,8 +1227,42 @@ const DLC_THEME_CATALOG = Object.freeze({
 });
 
 const WORLDBOOK_EXPANSIONS = Object.freeze([
-  Object.freeze({ id: 'dlc-dark-curse', prefix: '[DLC-暗黑诅咒]', name: '暗黑诅咒道具玩法包', desc: '纯玩法道具拓展包，在酒馆【世界书】面板随时勾选开关，无需占用系统主题线。' }),
-  Object.freeze({ id: 'fantasy-pack', prefix: '[幻想包]', name: '幻想/异界扩展设定包', desc: '在酒馆【世界书】面板按需勾选启用，开局预设选择幻想模式时配合生效。' }),
+  Object.freeze({
+    id: 'fantasy-pack',
+    prefix: '[幻想包]',
+    name: '幻想/异界扩展设定包',
+    expectedCount: 9,
+    linksFantasyMode: true,
+    desc: '一键开关卡内 9 条幻想世界书（里世界/公开幻想、魔法与1d20、女骑士/修女、触手乳塞/触手铠、异种迷宫与龙妻）。',
+  }),
+  Object.freeze({
+    id: 'dlc-dark-curse',
+    prefix: '[DLC-暗黑诅咒]',
+    name: '暗黑诅咒道具玩法包',
+    expectedCount: 2,
+    desc: '一键开关卡内 2 条暗黑道具玩法世界书（人格排泄、飞机杯化、曼德拉草、石化妖与取子箱诅咒），不占系统主题线。',
+  }),
+  Object.freeze({
+    id: 'dlc-bnwo-qos',
+    prefix: '[DLC-BNWO]',
+    name: 'BNWO 生态与黑桃纹身包',
+    expectedCount: 2,
+    desc: '一键开关临湾黑桃圈层场所、四阶黑桃纹身贴纸、圈内社媒与海外度假营世界书。',
+  }),
+  Object.freeze({
+    id: 'dlc-magical-girl',
+    prefix: '[DLC-魔法少女]',
+    name: '魔法少女独立模式包',
+    expectedCount: 3,
+    desc: '一键开关四要素自定义变身、魔装等级×堕落度双轨矩阵、战败直播与同伴共堕世界书。',
+  }),
+  Object.freeze({
+    id: 'dlc-insect-wife',
+    prefix: '[DLC-虫妻]',
+    name: '虫妻线与六类魔虫包',
+    expectedCount: 2,
+    desc: '一键开关虫妻触发与 T0–T10 演进、六类魔虫、外寄生虫甲与魔虫实验园区世界书。',
+  }),
 ]);
 
 function normalizeFantasyMode(val) {
@@ -4343,6 +4377,245 @@ class Host {
     el.focus();
     return true;
   }
+
+  _tavernHelper() {
+    try { if (typeof TavernHelper !== 'undefined' && TavernHelper) return TavernHelper; } catch {}
+    try { if (globalThis.TavernHelper) return globalThis.TavernHelper; } catch {}
+    try { if (typeof window !== 'undefined' && window.TavernHelper) return window.TavernHelper; } catch {}
+    try { if (typeof window !== 'undefined' && window.parent && window.parent !== window && window.parent.TavernHelper) return window.parent.TavernHelper; } catch {}
+    return null;
+  }
+
+  _candidateWorldbookNames() {
+    const ctx = this.context();
+    const names = [];
+    const add = (n) => {
+      const s = String(n || '').trim();
+      if (s && !names.includes(s)) names.push(s);
+    };
+    const th = this._tavernHelper();
+    try {
+      const bound = th?.getCharWorldbookNames?.('current');
+      if (bound?.primary) add(bound.primary);
+      if (Array.isArray(bound?.additional)) bound.additional.forEach(add);
+    } catch {}
+    const ch = ctx.characters?.[ctx.characterId];
+    add(ch?.data?.extensions?.world);
+    add(ctx.chatMetadata?.world_info);
+    if (Array.isArray(ctx.world_names)) {
+      const matched = ctx.world_names.filter((w) => /临湾漫游指南|黑桃女王/i.test(String(w || '')));
+      matched.forEach(add);
+    }
+    return names;
+  }
+
+  async _loadWorldbookData(bookName) {
+    const ctx = this.context();
+    const th = this._tavernHelper();
+    if (th && typeof th.getLorebookEntries === 'function') {
+      try {
+        const list = await th.getLorebookEntries(bookName);
+        if (Array.isArray(list)) {
+          return {
+            backend: 'tavern_helper',
+            bookName,
+            entries: list.map((e) => ({
+              uid: e.uid,
+              comment: String(e.comment || e.name || ''),
+              enabled: e.enabled !== undefined ? Boolean(e.enabled) : !Boolean(e.disable),
+            })),
+            raw: list,
+          };
+        }
+      } catch {}
+    }
+    const loader = typeof ctx.loadWorldInfo === 'function'
+      ? ctx.loadWorldInfo
+      : (typeof globalThis.loadWorldInfo === 'function' ? globalThis.loadWorldInfo : null);
+    if (loader) {
+      try {
+        const data = await loader(bookName);
+        if (data && typeof data === 'object' && data.entries) {
+          const arr = Array.isArray(data.entries) ? data.entries : Object.values(data.entries);
+          return {
+            backend: 'st_worldinfo',
+            bookName,
+            entries: arr.map((e) => ({
+              uid: e.uid ?? e.id,
+              comment: String(e.comment || e.name || ''),
+              enabled: e.disable !== undefined ? !Boolean(e.disable) : e.enabled !== false,
+            })),
+            raw: data,
+          };
+        }
+      } catch {}
+    }
+    if (typeof fetch === 'function' && typeof ctx.getRequestHeaders === 'function') {
+      try {
+        const res = await fetch('/api/worldinfo/get', {
+          method: 'POST',
+          headers: { ...ctx.getRequestHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: bookName }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && typeof data === 'object' && data.entries) {
+            const arr = Array.isArray(data.entries) ? data.entries : Object.values(data.entries);
+            return {
+              backend: 'st_api',
+              bookName,
+              entries: arr.map((e) => ({
+                uid: e.uid ?? e.id,
+                comment: String(e.comment || e.name || ''),
+                enabled: e.disable !== undefined ? !Boolean(e.disable) : e.enabled !== false,
+              })),
+              raw: data,
+            };
+          }
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  async inspectWorldbookPacks(packs = []) {
+    const candidates = this._candidateWorldbookNames();
+    let loaded = null;
+    for (const bookName of candidates) {
+      const data = await this._loadWorldbookData(bookName);
+      if (data && data.entries.length) {
+        const hasAnyPrefix = packs.some((p) => data.entries.some((e) => e.comment.trim().startsWith(p.prefix)));
+        if (hasAnyPrefix || !loaded) {
+          loaded = data;
+          if (hasAnyPrefix) break;
+        }
+      }
+    }
+    if (!loaded) {
+      const ctx = this.context();
+      const ch = ctx.characters?.[ctx.characterId];
+      const embedded = ch?.data?.character_book?.entries;
+      if (Array.isArray(embedded) && embedded.length) {
+        loaded = {
+          backend: 'embedded_readonly',
+          bookName: ch?.data?.character_book?.name || ch?.name || '卡内世界书',
+          entries: embedded.map((e, i) => ({
+            uid: e.id ?? e.uid ?? i,
+            comment: String(e.comment || e.name || ''),
+            enabled: e.enabled !== undefined ? Boolean(e.enabled) : !Boolean(e.disable),
+          })),
+          raw: null,
+        };
+      }
+    }
+    if (!loaded) {
+      return { ok: false, offline: true, backend: 'none', bookName: '', packs: {}, message: '未检测到酒馆已绑定世界书（离线预览或尚未导入角色世界书）' };
+    }
+    const packStatus = {};
+    for (const p of packs) {
+      const matched = loaded.entries.filter((e) => e.comment.trim().startsWith(p.prefix));
+      const enabledCount = matched.filter((e) => e.enabled).length;
+      packStatus[p.id] = {
+        total: matched.length,
+        enabled: enabledCount,
+        allEnabled: matched.length > 0 && enabledCount === matched.length,
+        anyEnabled: enabledCount > 0,
+      };
+    }
+    return {
+      ok: true,
+      offline: false,
+      backend: loaded.backend,
+      bookName: loaded.bookName,
+      packs: packStatus,
+      message: `已连接世界书「${loaded.bookName}」（${loaded.backend}）`,
+    };
+  }
+
+  async toggleWorldbookPack(prefix, enable) {
+    const want = Boolean(enable);
+    const pfx = String(prefix || '').trim();
+    if (!pfx) return { ok: false, message: '缺少世界书条目分组前缀' };
+    const candidates = this._candidateWorldbookNames();
+    let loaded = null;
+    for (const bookName of candidates) {
+      const data = await this._loadWorldbookData(bookName);
+      if (data && data.entries.some((e) => e.comment.trim().startsWith(pfx))) {
+        loaded = data;
+        break;
+      }
+    }
+    if (!loaded) {
+      return {
+        ok: false,
+        offline: candidates.length === 0,
+        matchedCount: 0,
+        message: candidates.length === 0
+          ? '未检测到酒馆已绑定世界书（如为离线预览，仅保存本地开关；在酒馆内请确认已导入角色卡世界书）'
+          : `已在绑定世界书 [${candidates.join('、')}] 中未找到前缀 ${pfx} 的条目`,
+      };
+    }
+
+    const matched = loaded.entries.filter((e) => e.comment.trim().startsWith(pfx));
+    if (!matched.length) {
+      return { ok: false, bookName: loaded.bookName, matchedCount: 0, message: `世界书「${loaded.bookName}」中未找到 ${pfx} 条目` };
+    }
+
+    const ctx = this.context();
+    const th = this._tavernHelper();
+    if (loaded.backend === 'tavern_helper' && th) {
+      try {
+        if (typeof th.setLorebookEntries === 'function') {
+          await th.setLorebookEntries(loaded.bookName, matched.map((m) => ({ uid: m.uid, enabled: want })));
+          return { ok: true, backend: 'tavern_helper', bookName: loaded.bookName, matchedCount: matched.length, enabled: want, message: `已${want ? '启用' : '关闭'}「${loaded.bookName}」中的 ${matched.length} 条 ${pfx} 世界书` };
+        }
+        if (typeof th.updateLorebookEntriesWith === 'function') {
+          await th.updateLorebookEntriesWith(loaded.bookName, (entries) => entries.map((e) => (
+            String(e.comment || e.name || '').trim().startsWith(pfx) ? { ...e, enabled: want } : e
+          )));
+          return { ok: true, backend: 'tavern_helper', bookName: loaded.bookName, matchedCount: matched.length, enabled: want, message: `已${want ? '启用' : '关闭'}「${loaded.bookName}」中的 ${matched.length} 条 ${pfx} 世界书` };
+        }
+      } catch (err) {
+        return { ok: false, bookName: loaded.bookName, matchedCount: matched.length, message: `TavernHelper 写入世界书失败：${String(err?.message || err)}` };
+      }
+    }
+
+    if (loaded.raw && loaded.raw.entries) {
+      const entriesObj = loaded.raw.entries;
+      const list = Array.isArray(entriesObj) ? entriesObj : Object.values(entriesObj);
+      for (const e of list) {
+        if (String(e?.comment || e?.name || '').trim().startsWith(pfx)) {
+          e.disable = !want;
+          if ('enabled' in e) e.enabled = want;
+        }
+      }
+      const saver = typeof ctx.saveWorldInfo === 'function'
+        ? ctx.saveWorldInfo
+        : (typeof globalThis.saveWorldInfo === 'function' ? globalThis.saveWorldInfo : null);
+      if (saver) {
+        try {
+          await saver(loaded.bookName, loaded.raw, true);
+          return { ok: true, backend: 'st_worldinfo', bookName: loaded.bookName, matchedCount: matched.length, enabled: want, message: `已${want ? '启用' : '关闭'}「${loaded.bookName}」中的 ${matched.length} 条 ${pfx} 世界书` };
+        } catch (err) {
+          return { ok: false, bookName: loaded.bookName, matchedCount: matched.length, message: `saveWorldInfo 保存失败：${String(err?.message || err)}` };
+        }
+      }
+      if (typeof fetch === 'function' && typeof ctx.getRequestHeaders === 'function') {
+        try {
+          const res = await fetch('/api/worldinfo/edit', {
+            method: 'POST',
+            headers: { ...ctx.getRequestHeaders(), 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: loaded.bookName, data: loaded.raw }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return { ok: true, backend: 'st_api', bookName: loaded.bookName, matchedCount: matched.length, enabled: want, message: `已${want ? '启用' : '关闭'}「${loaded.bookName}」中的 ${matched.length} 条 ${pfx} 世界书` };
+        } catch (err) {
+          return { ok: false, bookName: loaded.bookName, matchedCount: matched.length, message: `酒馆世界书接口保存失败：${String(err?.message || err)}` };
+        }
+      }
+    }
+    return { ok: false, bookName: loaded.bookName, matchedCount: matched.length, message: '当前酒馆上下文不支持写入世界书，请在酒馆「世界书」面板按前缀手动勾选' };
+  }
 }
 
 return { Host };
@@ -4516,9 +4789,9 @@ function createBlankState() {
         变量API: { url: '', key: '', model: '', presetMode: 'follow_main', presetName: '' },
         生成API: { url: '', key: '', model: '', presetMode: 'follow_main', presetName: '' },
       },
-      C1: { 启用: true, 自动: true, 冷却秒: 4, 最后处理消息: '', 最后运行: '', 最后结果: '待命', 运行次数: 0 },
+      C1: { 启用: true, 自动: true, 冷却秒: 10, 读取字数上限: 24000, 最后处理消息: '', 最后运行: '', 最后结果: '待命', 运行次数: 0 },
       C2: { 启用: false, 模式: '只读', 卡片哈希: '', 插件哈希: '', 差异: 0, 冲突: 0, 最后读取: '', 最后同步: '', 最后结果: '未连接', 写入次数: 0 },
-      C3: { 启用: true, 每日上限: 40, 日期: '', 今日次数: 0, 今日尝试: 0, 累计字符: 0, 最近耗时ms: 0, 冲突: 0, 重试: { 次数: 0, 最大: 2, 下次: '' }, 审计: [] },
+      C3: { 启用: true, 每日上限: 0, 日期: '', 今日次数: 0, 今日尝试: 0, 累计字符: 0, 最近耗时ms: 0, 冲突: 0, 重试: { 次数: 0, 最大: 2, 下次: '' }, 审计: [] },
       主推主题: '',
       激活主题线: [],
       主题线: {
@@ -5259,13 +5532,89 @@ return { DEMO_STATE, createBlankState };
 })();
 
 // ---- lib/store.js ----
-const { Store, normalizeState, normalizeApiSettings, dedupeState, getPath, setPath, normalizeItemName, isSameNamedItem, SEX_STAT_KEY_MAP, syncSexExpStats, saveGlobalApiSettings, loadGlobalApiSettings, listSavedChats, deleteSavedChat } = (() => {
+const { Store, normalizeState, normalizeApiSettings, dedupeState, getPath, setPath, normalizeItemName, isSameNamedItem, SEX_STAT_KEY_MAP, syncSexExpStats, saveGlobalApiSettings, loadGlobalApiSettings, listSavedChats, deleteSavedChat, listCustomWizardPresets, saveCustomWizardPreset, deleteCustomWizardPreset } = (() => {
 
 
 
 const KEY = 'hq_system_v7_';
 const GLOBAL_API_KEY = 'hq_global_api_settings_v1';
+const WIZARD_PRESETS_KEY = 'hq_wizard_presets_v1';
 const clone = (value) => JSON.parse(JSON.stringify(value));
+
+function listCustomWizardPresets() {
+  try {
+    if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return [];
+    const raw = localStorage.getItem(WIZARD_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((p) => p && typeof p === 'object' && p.id && p.label);
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomWizardPreset(rawPreset) {
+  const p = isObject(rawPreset) ? rawPreset : {};
+  const label = String(p.label || `${p.name || '未命名'}${p.surfaceJob ? `·${p.surfaceJob}` : ''}`).trim().slice(0, 40);
+  if (!label) return { ok: false, error: '预设名称不能为空', presets: listCustomWizardPresets() };
+  const list = listCustomWizardPresets();
+  const existingIdx = list.findIndex((x) => (p.id && x.id === p.id) || x.label === label);
+  const entry = {
+    id: (existingIdx >= 0 ? list[existingIdx].id : '') || String(p.id || `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`),
+    label,
+    group: '自定义',
+    savedAt: new Date().toISOString(),
+    name: String(p.name || ''),
+    sex: String(p.sex || '女'),
+    age: Number(p.age) || 20,
+    race: String(p.race || '人类'),
+    bodyDetail: String(p.bodyDetail || ''),
+    surfaceJob: String(p.surfaceJob || ''),
+    hiddenJob: String(p.hiddenJob || '尚无里身份'),
+    height: Number(p.height) || 165,
+    weight: Number(p.weight) || 50,
+    cup: String(p.cup || 'C'),
+    measurements: String(p.measurements || '85 / 59 / 88'),
+    appearance: String(p.appearance || ''),
+    outfit: String(p.outfit || ''),
+    personality: String(p.personality || ''),
+    worldPlace: String(p.worldPlace || ''),
+    worldEnv: String(p.worldEnv || ''),
+    fantasyMode: normalizeFantasyMode(p.fantasyMode),
+    eroticLevel: Math.max(0, Math.min(100, Number(p.eroticLevel) || 15)),
+    terminalMode: normalizeTerminalMode(p.terminalMode),
+    person: ['第三人称', '第二人称', '第一人称'].includes(p.person) ? p.person : '第三人称',
+    lengthPreset: ['light', 'standard', 'flagship', 'complete'].includes(p.lengthPreset) ? p.lengthPreset : 'standard',
+    diceEnabled: p.diceEnabled !== false,
+    theme: String(p.theme || ''),
+  };
+  if (existingIdx >= 0) list[existingIdx] = entry;
+  else list.unshift(entry);
+  try {
+    if (typeof localStorage === 'undefined' || typeof localStorage.setItem !== 'function') {
+      return { ok: false, error: 'localStorage 不可用', presets: list };
+    }
+    localStorage.setItem(WIZARD_PRESETS_KEY, JSON.stringify(list.slice(0, 40)));
+    return { ok: true, preset: entry, presets: list.slice(0, 40) };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err || '保存自定义预设失败'), presets: list };
+  }
+}
+
+function deleteCustomWizardPreset(id) {
+  const targetId = String(id || '').trim();
+  if (!targetId) return { ok: false, presets: listCustomWizardPresets() };
+  const next = listCustomWizardPresets().filter((x) => x.id !== targetId);
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+      localStorage.setItem(WIZARD_PRESETS_KEY, JSON.stringify(next));
+    }
+    return { ok: true, presets: next };
+  } catch {
+    return { ok: false, presets: next };
+  }
+}
 
 function normalizeApiEndpointCfg(raw, defaultSource = 'follow_main') {
   const c = isObject(raw) ? raw : {};
@@ -5692,6 +6041,7 @@ function normalizeC1(raw) {
     启用: c.启用 !== false,
     自动: c.自动 !== false,
     冷却秒: Math.min(180, Math.max(1, Math.round(Number(c.冷却秒) || 10))),
+    读取字数上限: Math.min(120000, Math.max(6000, Math.round(Number(c.读取字数上限) || 24000))),
     最后处理消息: String(c.最后处理消息 || ''),
     最后运行: String(c.最后运行 || ''),
     最后结果: String(c.最后结果 || '待命'),
@@ -5735,9 +6085,10 @@ function normalizeC3(raw) {
     拒绝: Math.max(0, Number(row.拒绝) || 0),
     冲突: Boolean(row.冲突),
   })) : [];
+  const rawCap = c.每日上限 === undefined || c.每日上限 === null || c.每日上限 === '' ? 0 : Number(c.每日上限);
   return {
     启用: c.启用 !== false,
-    每日上限: Math.round(clampNumber(c.每日上限, 5, 200, 40)),
+    每日上限: Number.isFinite(rawCap) && rawCap > 0 ? Math.round(clampNumber(rawCap, 5, 500, 0)) : 0,
     日期: today,
     今日次数: sameDay ? Math.max(0, Number(c.今日次数) || 0) : 0,
     今日尝试: sameDay ? Math.max(0, Number(c.今日尝试) || 0) : 0,
@@ -5781,6 +6132,7 @@ function normalizeState(raw) {
   state.系统.投影自定义描述 = String(state.系统.投影自定义描述 || '');
   state.系统.开启骰子检定 = state.系统.开启骰子检定 !== false;
   state.系统.允许侧车同步积分 = state.系统.允许侧车同步积分 !== false;
+  state.系统.世界书开关 = isObject(state.系统.世界书开关) ? state.系统.世界书开关 : {};
   state.系统.叙事设置 = isObject(state.系统.叙事设置) ? state.系统.叙事设置 : {};
   if (!['第三人称', '第二人称', '第一人称'].includes(state.系统.叙事设置.人称)) state.系统.叙事设置.人称 = '第三人称';
   if (!['light', 'standard', 'flagship', 'complete'].includes(state.系统.叙事设置.篇幅预设)) state.系统.叙事设置.篇幅预设 = 'standard';
@@ -6430,7 +6782,7 @@ class Store {
   }
 }
 
-return { Store, normalizeState, normalizeApiSettings, dedupeState, getPath, setPath, normalizeItemName, isSameNamedItem, SEX_STAT_KEY_MAP, syncSexExpStats, saveGlobalApiSettings, loadGlobalApiSettings, listSavedChats, deleteSavedChat };
+return { Store, normalizeState, normalizeApiSettings, dedupeState, getPath, setPath, normalizeItemName, isSameNamedItem, SEX_STAT_KEY_MAP, syncSexExpStats, saveGlobalApiSettings, loadGlobalApiSettings, listSavedChats, deleteSavedChat, listCustomWizardPresets, saveCustomWizardPreset, deleteCustomWizardPreset };
 })();
 
 // ---- lib/sidecar.js ----
@@ -6438,12 +6790,18 @@ const { buildFactBlock, buildSidecarPrompt, parseCandidates, parseOps, normalize
 
 
 
-const MAX_FACT_CHARS = 3200;
-const MAX_MESSAGE_CHARS = 7200;
+const MAX_FACT_CHARS = 4800;
+const DEFAULT_MAX_MESSAGE_CHARS = 24000;
 
 function clip(text, max) {
   const s = String(text || '').replace(/\s+/g, ' ').trim();
   return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
+function clipHeadTail(text, headMax = 2400, tailMax = 2000) {
+  const s = String(text || '').replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').trim();
+  if (s.length <= headMax + tailMax) return s;
+  return `${s.slice(0, headMax)}\n…（中段已略）…\n${s.slice(-tailMax)}`;
 }
 
 function themeSummary(state) {
@@ -6526,17 +6884,25 @@ function buildFactBlock(state) {
   return clip(text.join('\n'), MAX_FACT_CHARS);
 }
 
-function buildSidecarPrompt(state, messages, { mode = 'manual', turn = 0, allowStoryPoints = true } = {}) {
+function buildSidecarPrompt(state, messages, { mode = 'manual', turn = 0, allowStoryPoints = true, maxMessageChars = null } = {}) {
   const facts = buildFactBlock(state);
-  const recent = (messages || [])
-    .filter((m) => m && !m.is_system && m.mes)
-    .slice(-6)
-    .map((m) => {
+  const budget = Math.min(120000, Math.max(6000, Math.round(Number(maxMessageChars || state?.系统?.C1?.读取字数上限) || DEFAULT_MAX_MESSAGE_CHARS)));
+  const filtered = (messages || []).filter((m) => m && !m.is_system && m.mes).slice(-6);
+  const latestBudget = Math.floor(budget * 0.5);
+  const olderCount = Math.max(1, filtered.length - 1);
+  const olderBudget = Math.max(1200, Math.floor((budget - latestBudget) / olderCount));
+  const recent = filtered
+    .map((m, idx) => {
       const who = m.is_user ? '用户' : (m.name || '角色');
-      return `${who}: ${clip(m.mes, 1400)}`;
+      const isLatest = idx === filtered.length - 1;
+      const cap = isLatest ? latestBudget : olderBudget;
+      const body = clipHeadTail(m.mes, Math.ceil(cap / 2), Math.floor(cap / 2));
+      return `${who}: ${body}`;
     })
     .join('\n');
-  const recentClipped = clip(recent, MAX_MESSAGE_CHARS);
+  const recentClipped = recent.length > budget
+    ? clipHeadTail(recent, Math.floor(budget * 0.45), Math.floor(budget * 0.55))
+    : recent;
   const pointsLine = allowStoryPoints
     ? '- 积分变动（重要）：仅当正文或【沙盒终端】回执明确奖励/扣除任务积分时，对 /宿主/积分 使用 op:"delta"（正/负整数，必须附原文依据如 "主线奖励+200积分"）；仅当正文明确写出 "总积分：N" 或 "当前积分：N" 且与当前积分不同时才可用 op:"set" 校准余额。绝不重复扣除已在【已完成回执】结算过的商城购买！'
     : '- 积分保护：禁止改写 /宿主/积分。';
@@ -6571,8 +6937,8 @@ function buildSidecarPrompt(state, messages, { mode = 'manual', turn = 0, allowS
     '世界风气与保护约束：物种大类仅限 人形生物/动物/虫类/触手/魔物；若 /世界/色情值锁定=false，仅在大范围社会传播事件后可提议 +1~+5 修改 /世界/色情值；禁止改写作弊模式、幻想模式、色情值锁定、投影模式、叙事设置、开启骰子检定、C1/C2/C3 或接口设置；若剧情阶段锁开启，严禁改动 /世界/剧情引擎。',
     '输出纯 JSON 数组，不要 markdown 代码围栏，不要解释，确保 JSON 字符串完整闭合（每条字符串控制在 60 字以内，防截断）。',
     mode === 'auto'
-      ? '自动补记：只提取最新一轮角色回复中新增的可验证变化，勿重复旧回合累计。'
-      : '手动补记：可核对最近数轮遗漏变化，勿重复已有事件。',
+      ? '自动补记：重点提取最新一轮角色回复（及其文末【沙盒终端】变更条）中的全部新增与变动，并补齐【当前状态摘要】里尚未记录的近期明确变化（已在摘要中记录的存量切勿重复累加）。'
+      : '手动补记：全面核对最近数轮对话与文末【沙盒终端】变更条中尚未写入【当前状态摘要】的变化，勿重复已有存量。',
     `模式：${mode}；回合：${turn}`,
     '【当前状态摘要】',
     facts,
@@ -7132,7 +7498,12 @@ async function runSidecar({
   const turn = messages.length;
   const allowStoryPoints = store?.state?.系统?.允许侧车同步积分 !== false;
   const systemPrompt = '你是严谨的结构化状态抽取器，仅输出 JSON，不续写剧情。';
-  const prompt = buildSidecarPrompt(store.state, messages, { mode, turn, allowStoryPoints });
+  const prompt = buildSidecarPrompt(store.state, messages, {
+    mode,
+    turn,
+    allowStoryPoints,
+    maxMessageChars: store?.state?.系统?.C1?.读取字数上限,
+  });
   const effectiveApi = apiSettings || store.state?.系统?.接口设置;
   const maxVarTokens = Math.min(32768, Math.max(8192, Number(effectiveApi?.变量API?.maxTokens) || 8192));
   let routed;
@@ -10026,13 +10397,18 @@ function formatC1Time(value) {
 
 function renderC1(state, ui) {
   const c = state.系统?.C1 || {};
+  const c3 = state.系统?.C3 || {};
+  ensureC3Day(c3);
   const busy = Boolean(ui?.c1?.busy || ui?.status?.busy);
-  const statusText = busy ? '自动补记中' : (c.最后结果 || '未运行');
+  const statusText = busy ? '状态补记中…' : (c.最后结果 || '待命');
   const coolSec = Math.min(180, Math.max(1, Math.round(Number(c.冷却秒) || 10)));
+  const readCap = Math.min(120000, Math.max(6000, Math.round(Number(c.读取字数上限) || 24000)));
   const allowPoints = state.系统?.允许侧车同步积分 !== false;
+  const dailyCap = Number(c3.每日上限) || 0;
+  const retryMax = Number(c3.重试?.最大) || 0;
   return `<div class="hq-c1">
     <div class="hq-c1-head"><span class="hq-c1-dot ${c.启用 ? 'on' : ''}"></span><b>${c.启用 ? 'C1 已启用' : 'C1 未启用'}</b><span class="hq-pill ${c.启用 ? 'ok' : 'muted'}">${c.自动 ? '自动触发' : '仅手动'}</span><span class="hq-c1-count">${esc(c.运行次数 || 0)} 次</span></div>
-    <p class="hq-note">新角色回复后，读取最近几层对话，生成 JSON 补丁，校验后写入插件 localStorage。遇到 Gemini 等高延迟模型建议把冷却调至 15–60 秒，避免流式/首字未稳时误触发。</p>
+    <p class="hq-note">新角色回复后，读取最近对话（当前窗口 ${esc(readCap)} 字，最新一轮完整保留至 ${esc(Math.floor(readCap / 2))} 字并保底留存文末【沙盒终端】变更条），校验后写入插件 localStorage。</p>
     <div class="hq-c1-controls">
       <button class="hq-btn hq-btn-xs ${c.启用 ? '' : 'hq-btn-primary'}" data-action="c1-toggle">${c.启用 ? '关闭 C1' : '开启 C1'}</button>
       <button class="hq-btn hq-btn-xs" data-action="c1-auto">${c.自动 ? '改为仅手动' : '改为自动'}</button>
@@ -10046,6 +10422,53 @@ function renderC1(state, ui) {
       <button class="hq-btn hq-btn-xs ${allowPoints ? 'hq-btn-primary' : ''}" data-action="toggle-sidecar-points">正文积分同步：${allowPoints ? '开' : '关'}</button>
     </div>
     <div class="hq-sync-box hq-c1-status"><b>${esc(statusText)}</b><p>${esc(ui?.status?.message || '等待下一条角色回复。')}</p><small>最后运行 ${esc(formatC1Time(c.最后运行))} · ${c.最后处理消息 ? `消息 ${esc(String(c.最后处理消息).slice(0, 22))}` : '尚未处理消息'}</small></div>
+    <details class="hq-c1-adv">
+      <summary>高级护栏（读取窗口 ${Math.round(readCap / 1000)}k 字 · 失败重试 ${retryMax} 次 · 每日限额：${dailyCap > 0 ? `${c3.今日次数 || 0}/${dailyCap}` : '不限'}）</summary>
+      <p class="hq-note" style="margin:5px 0">原独立「C3 稳定层」已合并至此并默认解除 40 次/日限制；跑旗舰长文模型时可将读取窗口调至 48k 或 100k，完整调用日志请见「记录」页。</p>
+      <div class="hq-c1-controls">
+        <label class="hq-c1-cool">侧车读取窗口
+          <select data-action="c1-read-cap">${[[12000, '12,000 字（省流）'], [24000, '24,000 字（默认）'], [48000, '48,000 字（旗舰长文）'], [100000, '100,000 字（近不截断）']].map(([n, lbl]) => `<option value="${n}" ${readCap === n ? 'selected' : ''}>${lbl}</option>`).join('')}</select>
+        </label>
+        <label class="hq-c1-cool">每日自动上限
+          <select data-action="c3-budget">${[[0, '不限次数'], [50, '50 次/日'], [100, '100 次/日'], [200, '200 次/日']].map(([n, lbl]) => `<option value="${n}" ${dailyCap === n ? 'selected' : ''}>${lbl}</option>`).join('')}</select>
+        </label>
+        <label class="hq-c1-cool">网络失败重试
+          <select data-action="c3-retry">${[0, 1, 2, 3].map((n) => `<option value="${n}" ${retryMax === n ? 'selected' : ''}>${n} 次</option>`).join('')}</select>
+        </label>
+        <span class="hq-note">今日尝试 ${esc(c3.今日尝试 || 0)} 次 · 最近 ${esc(c3.最近耗时ms || 0)}ms</span>
+      </div>
+    </details>
+  </div>`;
+}
+
+function renderWorldbookSwitches(state, ui) {
+  const localMap = obj(state.系统?.世界书开关);
+  const live = ui?.wbStatus;
+  const connected = Boolean(live?.ok);
+  const busy = Boolean(ui?.wbBusy);
+  const statusLine = connected
+    ? `已直连酒馆世界书「${live.bookName}」`
+    : (live?.message || '点击「刷新状态」检测当前角色卡绑定的酒馆世界书（离线预览将先记录本地开关）。');
+  const cards = WORLDBOOK_EXPANSIONS.map((pack) => {
+    const pLive = connected ? live.packs?.[pack.id] : null;
+    const isOn = pLive ? pLive.anyEnabled : Boolean(localMap[pack.id] || (pack.linksFantasyMode && state.世界?.幻想模式 && state.世界.幻想模式 !== '关闭'));
+    const countPill = pLive
+      ? pill(pLive.total > 0 ? `${pLive.enabled}/${pLive.total} 条已开` : '卡内未检出', pLive.anyEnabled ? 'ok' : 'muted')
+      : pill(isOn ? '已开启（本地）' : '默认关闭', isOn ? 'ok' : 'muted');
+    return `<article class="hq-wb-pack-card ${isOn ? 'is-on' : ''}">
+      <div class="hq-wb-pack-head">
+        <div><b>${esc(pack.name)}</b>${pill(pack.prefix, isOn ? 'gold' : 'muted')}${countPill}</div>
+        <button class="hq-btn hq-btn-xs ${isOn ? 'hq-btn-primary' : ''}" data-action="wb-toggle-pack" data-pack="${esc(pack.id)}" data-enable="${isOn ? '0' : '1'}" ${busy ? 'disabled' : ''}>${isOn ? '已启用 · 点此关闭' : '一键启用'}</button>
+      </div>
+      <p class="hq-note" style="margin:0">${esc(pack.desc)}</p>
+    </article>`;
+  }).join('');
+  return `<div class="hq-wb-pack-list">
+    <div class="hq-c1-controls" style="justify-content:space-between">
+      <span class="hq-note">${esc(statusLine)}</span>
+      <button class="hq-btn hq-btn-xs" data-action="wb-refresh" ${busy ? 'disabled' : ''}>${busy ? '同步中…' : '刷新世界书状态'}</button>
+    </div>
+    ${cards}
   </div>`;
 }
 
@@ -10208,7 +10631,8 @@ function renderSystem(state, ui) {
         ${(dormantStandalone.length || !anyBwActive) ? `<div class="hq-theme-grid" style="margin-top:7px">${dormantStandalone.map((id) => themeCard(state, id)).join('')}${!anyBwActive ? renderBeastWifeCard(state) : ''}</div>` : ''}
         ${unregisterDlc.length ? `<div class="hq-dlc-bar"><span class="hq-note">动态注册 DLC / 扩展兽妻分支：</span>${unregisterDlc.map((d) => `<button class="hq-btn hq-btn-xs" data-action="dlc-register" data-dlc="${esc(d.id)}">+ ${esc(d.名称)}</button>`).join('')}</div>` : ''}
       <div class="hq-wb-expansions">
-        <span class="hq-note">纯玩法扩展（如 ${WORLDBOOK_EXPANSIONS.map((w) => w.prefix).join('、')}）：直接在酒馆「世界书」面板按前缀开关，无需绑定主题线或聊天注入。</span>
+        <span class="hq-note">纯玩法扩展包（如幻想包、暗黑诅咒道具包）不占主题线框，下方可直接一键开关对应酒馆世界书条目：</span>
+        <div style="margin-top:6px">${renderWorldbookSwitches(state, ui)}</div>
       </div>
     </details>`, `<span class="hq-note">零激活兼容 · 支持侧车/手动动态注册主题线</span>`)}
     ${section('主线任务', `${taskCard(state.系统?.主线任务)}<div class="hq-c1-controls" style="margin-top:6px"><span class="hq-note">新经济锚点：主线 ${ECONOMY_ANCHORS.mainTask} 积分 · 支线 ${ECONOMY_ANCHORS.sideTask} 积分 · 失败扣 ${ECONOMY_ANCHORS.failPenalty} 积分</span><button class="hq-btn hq-btn-xs" data-action="task-archive-main">归档当前主线</button></div>`)}
@@ -10376,6 +10800,7 @@ function renderSettings(state, ui) {
       </div>
       <div class="hq-c1-controls"><button class="hq-btn hq-btn-xs hq-btn-primary" data-action="world-sync-deck">同步世界参数到指令舱</button></div>
     </div>`, `<span class="hq-note">${esc(fMode)} · ${eroticInfo.value}/100</span>`)}
+    ${section('世界书扩展包一键开关（幻想包 / 暗黑道具包 / DLC）', renderWorldbookSwitches(state, ui), `<span class="hq-note">直控酒馆世界书 · 不占主题线</span>`)}
     ${section('叙事视角、篇幅预设与交互增强（§12 & §8）', `<div class="hq-narrative-box">
       <div class="hq-sub-label">人称切换（即时同步到指令舱必要事实）</div>
       <div class="hq-segmented">${NARRATIVE_PERSONS.map((p) => `<button class="${curPerson === p.id ? 'active' : ''}" data-action="narrative-person" data-person="${esc(p.id)}">${esc(p.id)}</button>`).join('')}</div>
@@ -10445,7 +10870,6 @@ function renderSettings(state, ui) {
       <div><b>${cheat ? '自由修改模式已开启' : '自由修改模式关闭（常规游玩）'}</b><p class="hq-note">开启后将在「肉体」「社交」「性癖与经验」「技能与称号」中开放增删改、加点与性履历编辑入口。</p></div>
       <button class="hq-btn hq-btn-xs ${cheat ? 'hq-btn-primary' : ''}" data-action="toggle-cheat">${cheat ? '关闭作弊编辑' : '开启作弊编辑'}</button>
     </div>`, `<span class="hq-note">${cheat ? '已解锁编辑' : '安全只读'}</span>`)}
-    ${section('C3 稳定层', renderC3(state, ui), `<span class="hq-note">${state.系统?.C3?.启用 ? '预算 / 冲突 / 审计' : '已关闭'}</span>`)}
     ${section('C2 旧版卡片桥', renderC2(state, ui), `<span class="hq-note">${state.系统?.C2?.启用 ? '兼容量卡 · 请优先用 P3 迁移' : '已关闭'}</span>`)}
     ${section('沙盒终端存在形态（§3）', `<div class="hq-segmented">${TERMINAL_MODES.map((tm) => `<button class="${termMode === tm.id ? 'active' : ''}" data-action="projection" data-mode="${esc(tm.id)}" title="${esc(tm.desc)}">${esc(tm.id)}</button>`).join('')}</div>
       <p class="hq-note">${esc(TERMINAL_MODES.find((tm) => tm.id === termMode)?.desc || '')}</p>
@@ -10552,12 +10976,23 @@ function renderWizard(state, ui) {
   const curTheme = val('theme', state.系统?.主推主题 || '');
   const measurements = val('measurements', `${d.基础?.胸围 || d.胸围 || 86} / ${d.基础?.腰围 || d.腰围 || 61} / ${d.基础?.臀围 || d.臀围 || 89}`);
 
+  const customPresets = listCustomWizardPresets();
   return `<div class="hq-modal-backdrop" data-action="close-wizard">
     <div class="hq-modal" role="dialog" aria-modal="true" aria-label="建立开局档案">
       <div class="hq-modal-head"><div><span class="hq-eyebrow">OPENING PROFILE / SANDBOX WIZARD</span><h2>建立开局档案（模块化建档）</h2></div><button class="hq-icon-btn" data-action="close-wizard" aria-label="关闭">×</button></div>
-      <p class="hq-note">点选预设一键填参，或自由修改下方模块化参数；不默认强制绑定任何主题路线，保存后组装建档指令填入输入框。</p>
+      <p class="hq-note">点选内置或自定义角色预设一键填参；你也可以把精心调好的角色设定保存为跨会话复用的自定义预设。</p>
       <div class="hq-wizard-presets">
         ${WIZARD_PRESETS.map((pr) => `<button type="button" class="hq-btn hq-btn-xs ${activePresetId === pr.id ? 'hq-btn-primary' : ''}" data-action="wizard-preset" data-preset="${esc(pr.id)}">${esc(pr.label)}<small>·${esc(pr.group)}</small></button>`).join('')}
+      </div>
+      <div class="hq-wizard-custom-box">
+        <div class="hq-sub-label" style="margin:0">我的自定义角色预设（跨会话通用 · 共 ${customPresets.length} 个）</div>
+        <div class="hq-wizard-custom-list">${customPresets.length
+          ? customPresets.map((cp) => `<span class="hq-wizard-custom-chip"><button type="button" class="hq-btn hq-btn-xs ${activePresetId === cp.id ? 'hq-btn-primary' : ''}" data-action="wizard-custom-preset" data-id="${esc(cp.id)}">${esc(cp.label)}${cp.name && !cp.label.includes(cp.name) ? `<small>·${esc(cp.name)}</small>` : ''}</button><button type="button" class="hq-btn hq-btn-xs hq-chip-del" data-action="wizard-delete-preset" data-id="${esc(cp.id)}" title="删除此自定义预设">×</button></span>`).join('')
+          : '<span class="hq-note">尚无自定义预设：填好下方设定后，点右侧「保存为预设」即可在任意新对话一键套用。</span>'}</div>
+        <div class="hq-gen-custom">
+          <input data-field="wizard-preset-label" placeholder="预设名称（留空默认用 姓名·职业）" value="${esc(ui?.wizardPresetLabel || '')}" maxlength="40">
+          <button type="button" class="hq-btn hq-btn-xs hq-btn-primary" data-action="wizard-save-preset">保存当前设定为预设</button>
+        </div>
       </div>
       <div class="hq-form-grid">
         <label>姓名<input name="name" data-wfield="name" placeholder="例：Elin / 林晚" value="${esc(val('name', h.姓名 || ''))}" maxlength="24"></label>
@@ -10906,7 +11341,10 @@ class UI {
     this.newClueTheme = '';
     this.newClueSummary = '';
     this.wizardPresetId = 'modern_office';
+    this.wizardPresetLabel = '';
     this.wizardDraft = {};
+    this.wbStatus = null;
+    this.wbBusy = false;
     this.actionChoices = null;
     this.addingFetish = false;
     this.addingBodyMod = null;
@@ -11401,6 +11839,7 @@ class UI {
       requestAnimationFrame(() => drawer.classList.add('is-open'));
     }
     this.render();
+    if (!this.wbStatus) void this.refreshWorldbookStatus({ silent: true });
   }
 
   closeDrawer() {
@@ -11729,8 +12168,13 @@ class UI {
     if (action === 'gen-run') return this.runItemGeneration();
     if (action === 'buy') return this.buy(target.dataset.id);
     if (action === 'wizard-preset') return this.applyWizardPreset(target.dataset.preset);
+    if (action === 'wizard-custom-preset') return this.applyCustomWizardPreset(target.dataset.id);
+    if (action === 'wizard-save-preset') return this.saveCurrentWizardPreset();
+    if (action === 'wizard-delete-preset') return this.deleteCustomWizardPresetUI(target.dataset.id);
     if (action === 'wizard-save') return this.saveWizard(true);
     if (action === 'wizard-fill') return this.saveWizard(false);
+    if (action === 'wb-refresh') return void this.refreshWorldbookStatus({ silent: false });
+    if (action === 'wb-toggle-pack') return void this.toggleWorldbookPackUI(target.dataset.pack, target.dataset.enable === '1');
     if (action === 'profile-fill') return this.fillTextarea(profileText(this.store.state));
     if (action === 'shop-fill-query') {
       const cmd = buildShopQueryCommand(this.genCount || 2, this.genDesc || '');
@@ -12203,10 +12647,26 @@ class UI {
       this.store.save();
       this.toast(`C1 自动补记冷却已设为 ${value} 秒`);
     }
+    const readCapSel = event.target.closest('[data-action="c1-read-cap"]');
+    if (readCapSel) {
+      const value = Math.min(120000, Math.max(6000, Math.round(Number(readCapSel.value) || 24000)));
+      this.store.state.系统.C1.读取字数上限 = value;
+      this.store.save();
+      this.toast(`侧车读取上下文窗口已设为 ${value} 字`);
+    }
     const budget = event.target.closest('[data-action="c3-budget"]');
     if (budget) {
-      const value = Math.min(200, Math.max(5, Number(budget.value) || 40));
+      const rawVal = Number(budget.value);
+      const value = Number.isFinite(rawVal) && rawVal > 0 ? Math.min(500, Math.max(5, Math.round(rawVal))) : 0;
       this.store.state.系统.C3.每日上限 = value;
+      this.store.save();
+      this.toast(value > 0 ? `每日自动补记上限已设为 ${value} 次` : '已解除每日自动补记次数限制');
+    }
+    const retrySel = event.target.closest('[data-action="c3-retry"]');
+    if (retrySel) {
+      const value = Math.min(3, Math.max(0, Math.round(Number(retrySel.value) || 0)));
+      this.store.state.系统.C3.重试 ||= { 次数: 0, 最大: 2, 下次: '' };
+      this.store.state.系统.C3.重试.最大 = value;
       this.store.save();
     }
   }
@@ -12282,6 +12742,7 @@ class UI {
     if (field === 'clue-new-loc') this.newClueLoc = event.target.value;
     if (field === 'clue-new-theme') this.newClueTheme = event.target.value;
     if (field === 'clue-new-summary') this.newClueSummary = event.target.value;
+    if (field === 'wizard-preset-label') this.wizardPresetLabel = event.target.value;
     if (field === 'body-mod-part') this.newBodyModPart = event.target.value;
     if (field === 'body-mod-name') this.newBodyModName = event.target.value;
     if (field === 'body-mod-status') this.newBodyModStatus = event.target.value;
@@ -13228,12 +13689,12 @@ class UI {
     this.render();
   }
 
-  saveWizard(saveToStore) {
-    const form = this.root.querySelector('.hq-modal');
-    if (!form) return;
+  readWizardFormFields() {
+    const form = this.root?.querySelector('.hq-modal');
+    if (!form) return null;
     const get = (name) => form.querySelector(`[name="${name}"]`)?.value?.trim() || '';
     const getBool = (name) => Boolean(form.querySelector(`[name="${name}"]`)?.checked);
-    const fields = {
+    return {
       name: get('name') || '未建档',
       sex: get('sex') || '女',
       age: Number(get('age')) || 20,
@@ -13258,6 +13719,48 @@ class UI {
       diceEnabled: getBool('diceEnabled'),
       theme: get('theme'),
     };
+  }
+
+  applyCustomWizardPreset(presetId) {
+    const preset = listCustomWizardPresets().find((p) => p.id === presetId);
+    if (!preset) return;
+    this.wizardPresetId = preset.id;
+    this.wizardPresetLabel = preset.label;
+    this.wizardDraft = { ...preset };
+    this.toast(`已载入自定义预设：${preset.label}`);
+    this.render();
+  }
+
+  saveCurrentWizardPreset() {
+    const fields = this.readWizardFormFields();
+    if (!fields) return;
+    const labelInput = String(this.wizardPresetLabel || this.root?.querySelector('[data-field="wizard-preset-label"]')?.value || '').trim();
+    const res = saveCustomWizardPreset({
+      ...fields,
+      label: labelInput || `${fields.name}${fields.surfaceJob && fields.surfaceJob !== '未定' ? `·${fields.surfaceJob}` : ''}`,
+    });
+    if (res.ok) {
+      this.wizardPresetId = res.preset.id;
+      this.wizardPresetLabel = res.preset.label;
+      this.wizardDraft = { ...fields };
+      this.toast(`已保存自定义角色预设「${res.preset.label}」（跨会话通用）`);
+    } else {
+      this.toast(`保存预设失败：${res.error || '未知错误'}`);
+    }
+    this.render();
+  }
+
+  deleteCustomWizardPresetUI(presetId) {
+    const target = listCustomWizardPresets().find((p) => p.id === presetId);
+    deleteCustomWizardPreset(presetId);
+    if (this.wizardPresetId === presetId) this.wizardPresetId = '';
+    this.toast(`已删除自定义预设${target ? `「${target.label}」` : ''}`);
+    this.render();
+  }
+
+  saveWizard(saveToStore) {
+    const fields = this.readWizardFormFields();
+    if (!fields) return;
     const assembledText = composeWizardProfileText(fields);
     if (saveToStore) {
       this.store.snapshot();
@@ -13338,9 +13841,79 @@ class UI {
     const normalized = normalizeFantasyMode(mode);
     this.store.snapshot();
     this.store.state.世界.幻想模式 = normalized;
+    this.store.state.系统.世界书开关 ||= {};
+    this.store.state.系统.世界书开关['fantasy-pack'] = normalized !== '关闭';
     this.store.save();
     this.syncWorldParamsToDeck({ silent: true });
     this.toast(`幻想模式已切换为：${normalized}`);
+    if (typeof this.host?.toggleWorldbookPack === 'function') {
+      void this.host.toggleWorldbookPack('[幻想包]', normalized !== '关闭').then((res) => {
+        if (res?.ok) {
+          this.toast(res.message);
+          void this.refreshWorldbookStatus({ silent: true });
+        }
+      });
+    }
+  }
+
+  async refreshWorldbookStatus({ silent = false } = {}) {
+    if (typeof this.host?.inspectWorldbookPacks !== 'function') {
+      this.wbStatus = { ok: false, offline: true, packs: {}, message: '离线预览模式：仅保存本地开关状态' };
+      if (this.open) this.render();
+      return this.wbStatus;
+    }
+    this.wbBusy = true;
+    if (!silent && this.open) this.render();
+    try {
+      const res = await this.host.inspectWorldbookPacks(WORLDBOOK_EXPANSIONS);
+      if (this.disposed) return res;
+      this.wbStatus = res;
+      if (res?.ok && res.packs) {
+        this.store.state.系统.世界书开关 ||= {};
+        for (const pack of WORLDBOOK_EXPANSIONS) {
+          if (res.packs[pack.id]?.total > 0) {
+            this.store.state.系统.世界书开关[pack.id] = Boolean(res.packs[pack.id].anyEnabled);
+          }
+        }
+      }
+      if (!silent) this.toast(res?.message || '世界书状态已刷新');
+      return res;
+    } finally {
+      this.wbBusy = false;
+      if (!this.disposed && this.open) this.render();
+    }
+  }
+
+  async toggleWorldbookPackUI(packId, enable) {
+    const pack = WORLDBOOK_EXPANSIONS.find((p) => p.id === packId);
+    if (!pack) return;
+    const want = Boolean(enable);
+    this.wbBusy = true;
+    if (this.open) this.render();
+    try {
+      this.store.snapshot();
+      this.store.state.系统.世界书开关 ||= {};
+      this.store.state.系统.世界书开关[pack.id] = want;
+      if (pack.linksFantasyMode) {
+        if (want && this.store.state.世界.幻想模式 === '关闭') this.store.state.世界.幻想模式 = '里世界';
+        if (!want && this.store.state.世界.幻想模式 !== '关闭') this.store.state.世界.幻想模式 = '关闭';
+      }
+      this.store.save();
+      if (pack.linksFantasyMode) this.syncWorldParamsToDeck({ silent: true });
+      let res = null;
+      if (typeof this.host?.toggleWorldbookPack === 'function') {
+        res = await this.host.toggleWorldbookPack(pack.prefix, want);
+      }
+      if (res?.ok) {
+        this.toast(res.message);
+        await this.refreshWorldbookStatus({ silent: true });
+      } else {
+        this.toast(res?.message || `已${want ? '开启' : '关闭'}「${pack.name}」（本地状态）`);
+      }
+    } finally {
+      this.wbBusy = false;
+      if (!this.disposed && this.open) this.render();
+    }
   }
 
   toggleEroticLock() {
@@ -13884,9 +14457,10 @@ class UI {
     const c3 = this.store.state.系统?.C3;
     ensureC3Day(c3);
     if (this.c3.timer) return;
-    if (c3?.启用 && Number(c3.今日次数) >= Number(c3.每日上限)) {
-      this.c3Status = '今日预算已用尽，自动补记暂停';
-      this.status = { phase: 'C3 预算已用尽', message: `今日自动补记已达到 ${c3.每日上限} 次；可在系统页调高预算或明天再试。`, busy: false };
+    const dailyCap = Number(c3?.每日上限) || 0;
+    if (c3?.启用 && dailyCap > 0 && Number(c3.今日次数) >= dailyCap) {
+      this.c3Status = '今日限额已用尽，自动补记暂停';
+      this.status = { phase: '今日限额已用尽', message: `今日自动补记已达到 ${dailyCap} 次；可在「设置 → C1 高级护栏」改为不限次数。`, busy: false };
       if (this.open) this.render();
       return;
     }
@@ -13901,7 +14475,7 @@ class UI {
     }
     const messages = this.host?.messages?.() || [];
     const tail = messages[messages.length - 1];
-    if (!tail || tail.is_user || tail.is_system || !tail.mes) return;
+    if (!tail || tail.is_user || tail.is_system || !tail.mes || String(tail.mes).trim().length < 15) return;
     const latest = this.lastAssistantMessage();
     if (!latest || latest.key === c1.最后处理消息) return;
     if (latest.key === this.c1.failedKey) return;
@@ -14071,9 +14645,10 @@ class UI {
     const c3 = this.store.state.系统?.C3;
     ensureC3Day(c3);
     if (!manual) this.c3.retryCount = this.c3.retryKey === latest?.key ? this.c3.retryCount : 0;
-    if (!manual && c3?.启用 && Number(c3.今日次数) >= Number(c3.每日上限)) {
-      this.c3Status = '今日预算已用尽';
-      this.status = { phase: 'C3 预算已用尽', message: `今日自动补记已达到 ${c3.每日上限} 次。`, busy: false };
+    const dailyCap = Number(c3?.每日上限) || 0;
+    if (!manual && c3?.启用 && dailyCap > 0 && Number(c3.今日次数) >= dailyCap) {
+      this.c3Status = '今日限额已用尽';
+      this.status = { phase: '今日限额已用尽', message: `今日自动补记已达到 ${dailyCap} 次；可在 C1 高级护栏改为不限次数。`, busy: false };
       if (this.open) this.render();
       return;
     }
@@ -14094,20 +14669,13 @@ class UI {
 
     const startEpoch = this.epoch;
     const startChatId = this.store.chatId;
-    const startMsgVer = this.host?.messageVersion?.() || latest.key;
-    let baseRevision = null;
-    if (!manual && c3?.启用) {
-      c3.今日次数 = (Number(c3.今日次数) || 0) + 1;
-      this.c3Status = `运行中 · 今日 ${c3.今日次数}/${c3.每日上限}`;
-      this.store.save();
-      baseRevision = this.store.revision;
-    }
+    const startIdx = latest.index;
 
     this.c1.busy = true;
     this.c1.inFlightIndex = Number.isFinite(latest.index) ? latest.index : -1;
     this.c1.lastAttemptIndex = this.c1.inFlightIndex;
     this.c1.lastAttemptAt = Date.now();
-    this.status = { phase: manual ? '手动补记中' : 'C3 自动补记中', message: `读取最近对话，处理消息 ${latest.key}…`, busy: true };
+    this.status = { phase: manual ? '手动补记中' : '自动补记中', message: `读取最近对话，处理消息 ${latest.key}…`, busy: true };
     if (this.open) this.render();
     let retryScheduled = false;
     const { signal, release } = this.createAbortSignal();
@@ -14116,27 +14684,37 @@ class UI {
         host: this.host,
         store: this.store,
         mode: manual ? 'manual' : 'auto',
-        baseRevision,
+        baseRevision: null,
         apiSettings: this.store.state.系统?.接口设置,
         candidateMode: true,
         signal,
       });
-      if (this.disposed || this.epoch !== startEpoch || this.store.chatId !== startChatId || (this.host?.messageVersion?.() || latest.key) !== startMsgVer) {
+      if (this.disposed || this.epoch !== startEpoch || this.store.chatId !== startChatId) {
         return;
       }
+      const curLatest = this.lastAssistantMessage();
+      if (Number.isFinite(startIdx) && curLatest && curLatest.index < startIdx) {
+        return;
+      }
+
+      // IMPORTANT: store.applyOps() replaces this.store.state with a fresh object!
+      // Always re-read live C1/C3 references from this.store.state after runSidecar.
+      const liveC1 = (this.store.state.系统.C1 ||= {});
+      const liveC3 = this.store.state.系统?.C3;
+      ensureC3Day(liveC3);
 
       if (result.diagnostics) this.pushRequestLog(result.diagnostics);
       if (result.telemetry) {
         this.lastTelemetry = result.telemetry;
-        if (c3) {
-          c3.今日尝试 = (Number(c3.今日尝试) || 0) + 1;
-          c3.累计字符 = (Number(c3.累计字符) || 0) + (result.telemetry.promptChars || 0) + (result.telemetry.responseChars || 0);
-          c3.最近耗时ms = result.telemetry.durationMs || 0;
+        if (liveC3) {
+          liveC3.今日尝试 = (Number(liveC3.今日尝试) || 0) + 1;
+          liveC3.累计字符 = (Number(liveC3.累计字符) || 0) + (result.telemetry.promptChars || 0) + (result.telemetry.responseChars || 0);
+          liveC3.最近耗时ms = result.telemetry.durationMs || 0;
         }
       }
 
       if (result.parseError) {
-        c1.最后结果 = '解析失败（未标记完成）';
+        liveC1.最后结果 = '解析失败（未标记完成）';
         this.c1.failedKey = latest.key;
         this.status = { phase: '候选 JSON 解析失败', message: `${result.parseError}（可在「记录」页查看完整请求/返回原文与报错位置）`, busy: false };
         this.c3Status = '解析异常，未消费为无变化';
@@ -14146,56 +14724,63 @@ class UI {
 
       this.pendingCandidates = Array.isArray(result.needsReview) ? result.needsReview : [];
       this.c1.failedKey = '';
-      c1.最后处理消息 = latest.key;
-      c1.最后运行 = new Date().toISOString();
-      c1.最后结果 = result.conflict
+      const modeTag = manual ? '手动' : '自动';
+      liveC1.最后处理消息 = latest.key;
+      liveC1.最后运行 = new Date().toISOString();
+      liveC1.最后结果 = result.conflict
         ? '冲突未应用'
         : (result.empty && !this.pendingCandidates.length
-          ? '没有发现变化'
-          : `自动 ${result.applied || 0} 条${this.pendingCandidates.length ? ` · 待确认 ${this.pendingCandidates.length} 条` : ''}`);
-      c1.运行次数 = (Number(c1.运行次数) || 0) + 1;
-      if (c3?.启用) {
-        if (result.conflict) c3.冲突 = (Number(c3.冲突) || 0) + 1;
-        c3.重试.次数 = 0;
-        c3.重试.下次 = '';
-        c3.审计 = [...(Array.isArray(c3.审计) ? c3.审计 : []), {
+          ? `${modeTag}：没有发现变化`
+          : `${modeTag}应用 ${result.applied || 0} 条${this.pendingCandidates.length ? ` · 待确认 ${this.pendingCandidates.length} 条` : ''}`);
+      liveC1.运行次数 = (Number(liveC1.运行次数) || 0) + 1;
+      if (liveC3) {
+        if (!manual) liveC3.今日次数 = (Number(liveC3.今日次数) || 0) + 1;
+        if (result.conflict) liveC3.冲突 = (Number(liveC3.冲突) || 0) + 1;
+        liveC3.重试 ||= { 次数: 0, 最大: 2, 下次: '' };
+        liveC3.重试.次数 = 0;
+        liveC3.重试.下次 = '';
+        liveC3.审计 = [...(Array.isArray(liveC3.审计) ? liveC3.审计 : []), {
           时间: new Date().toISOString(),
           消息: String(latest.key).slice(0, 40),
           模式: manual ? 'manual' : 'auto',
-          结果: c1.最后结果,
+          结果: liveC1.最后结果,
           应用: Number(result.applied) || 0,
           拒绝: Number(result.rejected?.length) || 0,
           冲突: Boolean(result.conflict),
         }].slice(-20);
-        this.c3Status = result.conflict ? '检测到并发冲突，本次未应用' : c1.最后结果;
+        this.c3Status = result.conflict ? '检测到并发冲突，本次未应用' : liveC1.最后结果;
       }
       this.c3.retryCount = 0;
       this.c3.retryKey = '';
       this.status = {
-        phase: c1.最后结果,
+        phase: liveC1.最后结果,
         message: result.conflict
           ? '生成补丁期间状态已被其他操作改写；本次补丁已放弃，可稍后手动重试。'
           : (result.warning
             ? `${result.warning}；已应用 ${result.applied || 0} 条${result.rejected?.length ? `，${result.rejected.length} 条被拒绝` : ''}。`
             : (result.rejected?.length
               ? `已应用 ${result.applied || 0} 条，${result.rejected.length} 条被拒绝：${result.rejected.map((x) => x.reason).join('；')}`
-              : (this.pendingCandidates.length ? `已自动应用 ${result.applied || 0} 条；另有 ${this.pendingCandidates.length} 条低置信候选待人工确认。` : '高置信状态已写入插件 localStorage；卡内 MVU 未被改写。'))),
+              : (this.pendingCandidates.length
+                ? `已自动应用 ${result.applied || 0} 条；另有 ${this.pendingCandidates.length} 条低置信候选待人工确认。`
+                : (result.applied > 0 ? `已将 ${result.applied} 条高置信变化写入插件存档。` : '本轮对话未检出新的状态变更。')))),
         busy: false,
       };
       this.store.save();
     } catch (error) {
       if (this.disposed || this.epoch !== startEpoch || this.store.chatId !== startChatId || error?.name === 'AbortError') return;
       if (error?.diagnostics) this.pushRequestLog(error.diagnostics);
-      c1.最后结果 = '补记失败';
+      const liveC1 = (this.store.state.系统.C1 ||= {});
+      const liveC3 = this.store.state.系统?.C3;
+      liveC1.最后结果 = '补记失败';
       const attempts = (Number(this.c3.retryCount) || 0) + 1;
-      const maxRetry = Number(c3?.重试?.最大) || 0;
-      if (!manual && c3?.启用 && attempts <= maxRetry) {
+      const maxRetry = Number(liveC3?.重试?.最大) || 0;
+      if (!manual && liveC3?.启用 && attempts <= maxRetry) {
         retryScheduled = true;
         this.c3.retryCount = attempts;
         this.c3.retryKey = latest.key;
         this.c1.failedKey = '';
-        c3.重试.次数 = attempts;
-        c3.重试.下次 = new Date(Date.now() + attempts * 8000).toISOString();
+        liveC3.重试.次数 = attempts;
+        liveC3.重试.下次 = new Date(Date.now() + attempts * 8000).toISOString();
         this.c3Status = `失败，准备第 ${attempts}/${maxRetry} 次重试`;
         this.status = { phase: '补记失败，准备重试', message: `${String(error.message || error)}；${attempts * 8} 秒后重试。`, busy: false };
         this.store.save();
@@ -14208,10 +14793,10 @@ class UI {
         this.c1.failedKey = latest.key;
         this.c3.retryCount = 0;
         this.c3.retryKey = '';
-        if (c3?.启用) {
-          c3.重试.次数 = 0;
-          c3.重试.下次 = '';
-          c3.审计 = [...(Array.isArray(c3.审计) ? c3.审计 : []), {
+        if (liveC3?.启用) {
+          liveC3.重试.次数 = 0;
+          liveC3.重试.下次 = '';
+          liveC3.审计 = [...(Array.isArray(liveC3.审计) ? liveC3.审计 : []), {
             时间: new Date().toISOString(),
             消息: String(latest.key).slice(0, 40),
             模式: manual ? 'manual' : 'auto',

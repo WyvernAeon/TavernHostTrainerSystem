@@ -1098,3 +1098,19 @@
 .hq-save-head b{color:#efe3cb;font-size:10px}
 .hq-save-meta{color:#a89b84;font-size:8.6px;word-break:break-word}
 .hq-save-meta b{color:#e7c766;font-weight:500}
+
+/* Custom wizard presets & 1-click worldbook pack switches */
+.hq-wizard-custom-box{margin:6px 0 8px;padding:7px 8px;border:1px solid rgba(201,162,39,.24);border-radius:8px;background:rgba(201,162,39,.04);display:grid;gap:6px}
+.hq-wizard-custom-list{display:flex;flex-wrap:wrap;gap:5px}
+.hq-wizard-custom-chip{display:inline-flex;align-items:center;border:1px solid rgba(201,162,39,.35);border-radius:6px;overflow:hidden;background:rgba(0,0,0,.28)}
+.hq-wizard-custom-chip>button{border:none;border-radius:0;background:transparent}
+.hq-wizard-custom-chip>.hq-chip-del{padding:2px 6px;color:#e898aa;border-left:1px solid rgba(255,255,255,.08)}
+.hq-wizard-custom-chip>.hq-chip-del:hover{background:rgba(220,70,100,.24)}
+.hq-c1-adv{margin-top:6px;padding:5px 8px;border:1px dashed rgba(255,255,255,.12);border-radius:6px;background:rgba(0,0,0,.16)}
+.hq-c1-adv summary{cursor:pointer;color:#a89b84;font-size:8.6px}
+.hq-wb-pack-list{display:grid;gap:6px}
+.hq-wb-pack-card{padding:7px 9px;border:1px solid rgba(255,255,255,.1);border-radius:8px;background:rgba(0,0,0,.22);display:grid;gap:4px}
+.hq-wb-pack-card.is-on{border-color:rgba(143,201,176,.48);background:rgba(143,201,176,.06)}
+.hq-wb-pack-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.hq-wb-pack-head>div{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.hq-wb-pack-head b{color:#efe3cb;font-size:10px}
